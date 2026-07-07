@@ -16,3 +16,4 @@ langchain-ollama==0.2.0
 chromadb==0.5.15
 ollama==0.3.3
 structlog==24.4.0
+faster-whisper>=1.0.0

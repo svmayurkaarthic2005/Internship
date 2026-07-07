@@ -14,7 +14,7 @@ Survey Number Components:
 - Optional Suffix: Letter suffix for related parcels (e.g., 145A, 145B)
 - Block Association: Each survey number is linked to a specific block
 - Ward Association: Block is part of a ward
-- Town/Village Association: Ward is part of a town or village
+- Town Association: Ward is part of a town
 
 Example Hierarchy:
 District: Chennai

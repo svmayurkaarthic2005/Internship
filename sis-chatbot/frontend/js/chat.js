@@ -313,6 +313,18 @@ function setupEventListeners() {
     if (mobileMenuBtn) {
         mobileMenuBtn.addEventListener('click', toggleMobileSidebar);
     }
+    
+    // Mic button
+    const micBtn = document.querySelector('.btn-icon-action-new[aria-label="Voice input"]');
+    if (micBtn) {
+        micBtn.addEventListener('click', handleVoiceInput);
+    }
+    
+    // Attachment button
+    const attachBtn = document.querySelector('.btn-icon-action-new[aria-label="Attach file"]');
+    if (attachBtn) {
+        attachBtn.addEventListener('click', handleFileAttachment);
+    }
 }
 
 /**
@@ -421,10 +433,6 @@ async function sendMessage() {
     }, 90000);
     
     try {
-        console.log('=== Sending message to API ===');
-        console.log('Message:', text);
-        console.log('Session ID:', currentSessionId);
-        
         // Send to API
         const response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
             method: 'POST',
@@ -441,9 +449,6 @@ async function sendMessage() {
             })
         });
         
-        console.log('Response status:', response.status);
-        console.log('Response headers:', Object.fromEntries(response.headers.entries()));
-        
         // Remove typing indicator now that the server has responded
         removeTypingIndicator();
         
@@ -456,8 +461,6 @@ async function sendMessage() {
         const reader = response.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let aiResponse = '';
-        
-        console.log('=== Starting to read stream ===');
         
         // Create an empty message div to stream into
         const messageDiv = document.createElement('div');
@@ -494,9 +497,7 @@ async function sendMessage() {
             const { value, done } = await reader.read();
             
             if (done) {
-                console.log('=== Stream complete ===');
-                console.log('Total chunks received:', chunkCount);
-                console.log('Total response length:', aiResponse.length);
+                // Stream complete
                 break;
             }
             
@@ -506,8 +507,8 @@ async function sendMessage() {
             const chunkText = decoder.decode(value, { stream: true });
             buffer += chunkText;
             
-            if (chunkCount % 5 === 0) {
-                console.log(`Chunk ${chunkCount}: received ${chunkText.length} bytes, buffer size: ${buffer.length}`);
+            if (chunkCount % 20 === 0) {
+                console.log(`Chunk ${chunkCount}: received ${chunkText.length} bytes`);
             }
             
             // Process all complete SSE events (separated by \n\n)
@@ -552,8 +553,6 @@ async function sendMessage() {
         if (!aiResponse) {
             console.error('No content received from stream!');
             contentDiv.innerHTML = '<span style="color: orange;">⚠️ No response received. Please try again.</span>';
-        } else {
-            console.log('✓ Response received and displayed');
         }
         
         contentDiv.removeAttribute('id');
@@ -930,3 +929,556 @@ window.chatModule = {
     copyMessage,
     showToast
 };
+
+/**
+ * Voice Recording - Cross-browser compatible using MediaRecorder API
+ */
+let voiceRecorder = null;
+let speechAPI = null;
+let isRecordingVoice = false;
+
+/**
+ * Initialize voice recording system
+ */
+function initializeVoiceRecording() {
+    voiceRecorder = new VoiceRecorder();
+    speechAPI = new SpeechAPI();
+    
+    // Setup callbacks
+    voiceRecorder.onStart = handleRecordingStart;
+    voiceRecorder.onStop = handleRecordingStop;
+    voiceRecorder.onError = handleRecordingError;
+    voiceRecorder.onTimer = handleRecordingTimer;
+}
+
+/**
+ * Handle voice input button click
+ */
+function handleVoiceInput() {
+    if (!voiceRecorder) {
+        initializeVoiceRecording();
+    }
+    
+    // Check if supported
+    if (!voiceRecorder.isSupported()) {
+        showToast('Voice input not supported in this browser', 'error');
+        return;
+    }
+    
+    // Toggle recording
+    if (isRecordingVoice) {
+        stopVoiceRecording();
+    } else {
+        startVoiceRecording();
+    }
+}
+
+/**
+ * Start voice recording
+ */
+async function startVoiceRecording() {
+    try {
+        await voiceRecorder.startRecording();
+        isRecordingVoice = true;
+    } catch (error) {
+        console.error('Failed to start recording:', error);
+        isRecordingVoice = false;
+    }
+}
+
+/**
+ * Stop voice recording
+ */
+function stopVoiceRecording() {
+    if (voiceRecorder && isRecordingVoice) {
+        voiceRecorder.stopRecording();
+    }
+}
+
+/**
+ * Handle recording start
+ */
+function handleRecordingStart() {
+    const micBtn = document.querySelector('.btn-icon-action-new[aria-label="Voice input"]');
+    
+    if (micBtn) {
+        // Change button to recording state
+        micBtn.style.background = 'var(--danger)';
+        micBtn.style.color = 'white';
+        micBtn.classList.add('recording');
+        
+        // Add pulse animation
+        micBtn.style.animation = 'pulse 1.5s ease-in-out infinite';
+        
+        // Change icon or add recording indicator
+        const icon = micBtn.querySelector('.mic-icon-new');
+        if (icon) {
+            icon.style.animation = 'pulse 1s ease-in-out infinite';
+        }
+        
+        // Add timer display
+        const timerEl = document.createElement('span');
+        timerEl.id = 'recording-timer';
+        timerEl.style.cssText = `
+            position: absolute;
+            top: -24px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: var(--danger);
+            color: white;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            white-space: nowrap;
+        `;
+        timerEl.textContent = '00:00';
+        micBtn.style.position = 'relative';
+        micBtn.appendChild(timerEl);
+    }
+    
+    showToast('🎤 Recording... Click again to stop', 'info');
+}
+
+/**
+ * Handle recording stop
+ */
+async function handleRecordingStop(audioBlob, duration) {
+    isRecordingVoice = false;
+    
+    const micBtn = document.querySelector('.btn-icon-action-new[aria-label="Voice input"]');
+    
+    // Reset button state
+    if (micBtn) {
+        micBtn.style.background = '';
+        micBtn.style.color = '';
+        micBtn.style.animation = '';
+        micBtn.classList.remove('recording');
+        
+        const icon = micBtn.querySelector('.mic-icon-new');
+        if (icon) {
+            icon.style.animation = '';
+        }
+        
+        const timer = document.getElementById('recording-timer');
+        if (timer) {
+            timer.remove();
+        }
+    }
+    
+    // Check if audio is too short
+    if (duration < 500) {
+        showToast('Recording too short. Please try again.', 'warning');
+        return;
+    }
+    
+    // Log audio details for debugging
+    console.log('📊 Audio Recording Details:');
+    console.log('  - Size:', audioBlob.size, 'bytes');
+    console.log('  - Type:', audioBlob.type);
+    console.log('  - Duration:', duration, 'ms');
+    
+    // Warn if audio is suspiciously small
+    if (audioBlob.size < 1000) {
+        console.warn('⚠️ Audio file is very small, may be empty or corrupted');
+    }
+    
+    // Show transcribing state
+    showToast('⏳ Transcribing audio...', 'info');
+    
+    try {
+        // Upload and transcribe
+        const result = await speechAPI.transcribe(audioBlob, officerData.access_token);
+        
+        if (result.text && result.text.trim()) {
+            // Fill input with transcribed text
+            messageInput.value = result.text;
+            handleInputChange();
+            messageInput.focus();
+            
+            showToast('✓ Voice input captured: ' + result.text.substring(0, 50), 'success');
+        } else {
+            showToast('No speech detected. Please try again.', 'warning');
+        }
+        
+    } catch (error) {
+        console.error('❌ Transcription error:', error);
+        console.error('Error details:', error.message);
+        
+        let errorMessage = 'Speech recognition failed. ';
+        
+        if (error.message.includes('permission')) {
+            errorMessage = '🎤 Microphone permission denied.';
+        } else if (error.message.includes('not found')) {
+            errorMessage = '🎤 No microphone found.';
+        } else if (error.message.includes('network') || error.message.includes('fetch')) {
+            errorMessage = '🌐 Network error. Please check your connection.';
+        } else if (error.message.includes('Unsupported audio format')) {
+            errorMessage = '⚠️ ' + error.message;
+        } else if (error.message.includes('FFmpeg') || error.message.includes('ffmpeg')) {
+            errorMessage = '⚠️ Server audio processing error. Contact administrator.';
+        } else if (error.message.includes('No speech detected')) {
+            errorMessage = '🔇 No speech detected. Please speak more clearly and try again.';
+        } else if (error.message.includes('Speech model')) {
+            errorMessage = '⚠️ Speech model error. Please try again or contact support.';
+        } else if (error.message) {
+            errorMessage = '⚠️ ' + error.message;
+        } else {
+            errorMessage += 'Please try again.';
+        }
+        
+        showToast(errorMessage, 'error');
+    }
+}
+
+/**
+ * Handle recording error
+ */
+function handleRecordingError(error) {
+    isRecordingVoice = false;
+    
+    const micBtn = document.querySelector('.btn-icon-action-new[aria-label="Voice input"]');
+    
+    // Reset button state
+    if (micBtn) {
+        micBtn.style.background = '';
+        micBtn.style.color = '';
+        micBtn.style.animation = '';
+        micBtn.classList.remove('recording');
+        
+        const timer = document.getElementById('recording-timer');
+        if (timer) {
+            timer.remove();
+        }
+    }
+    
+    let errorMessage = 'Voice input error: ';
+    
+    if (error.message.includes('permission denied')) {
+        errorMessage = 'Microphone permission denied. Please enable microphone access in browser settings.';
+    } else if (error.message.includes('not found')) {
+        errorMessage = 'No microphone found. Please connect a microphone and try again.';
+    } else {
+        errorMessage += error.message;
+    }
+    
+    showToast(errorMessage, 'error');
+}
+
+/**
+ * Handle recording timer update
+ */
+function handleRecordingTimer(seconds) {
+    const timer = document.getElementById('recording-timer');
+    if (timer) {
+        const mins = Math.floor(seconds / 60);
+        const secs = seconds % 60;
+        timer.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    }
+}
+
+/**
+ * Handle file attachment button
+ */
+function handleFileAttachment() {
+    // Create hidden file input
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*,.pdf,.doc,.docx,.txt';
+    fileInput.multiple = false;
+    fileInput.style.display = 'none';
+    
+    fileInput.onchange = async (event) => {
+        const file = event.target.files[0];
+        
+        if (!file) return;
+        
+        // Validate file size (max 5MB)
+        const maxSize = 5 * 1024 * 1024;
+        if (file.size > maxSize) {
+            showToast('File size must be less than 5MB', 'error');
+            return;
+        }
+        
+        // Validate file type
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 
+                             'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                             'text/plain'];
+        
+        if (!allowedTypes.includes(file.type)) {
+            showToast('Unsupported file type. Please upload images, PDF, DOC, or TXT files.', 'error');
+            return;
+        }
+        
+        // Analyze file
+        showToast('Analyzing file...', 'info');
+        const fileAnalysis = await analyzeFile(file);
+        
+        // Show file preview with analysis
+        showFilePreview(file, fileAnalysis);
+        
+        // Automatically ask about the file
+        if (fileAnalysis.canAnalyze) {
+            setTimeout(() => {
+                const question = generateFileQuestion(file, fileAnalysis);
+                messageInput.value = question;
+                handleInputChange();
+                messageInput.focus();
+            }, 500);
+        }
+    };
+    
+    // Trigger file selection
+    document.body.appendChild(fileInput);
+    fileInput.click();
+    
+    // Clean up
+    setTimeout(() => {
+        document.body.removeChild(fileInput);
+    }, 1000);
+}
+
+/**
+ * Analyze uploaded file
+ */
+async function analyzeFile(file) {
+    const analysis = {
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        sizeFormatted: formatFileSize(file.size),
+        extension: file.name.split('.').pop().toLowerCase(),
+        canAnalyze: false,
+        preview: null,
+        metadata: {}
+    };
+    
+    // Image analysis
+    if (file.type.startsWith('image/')) {
+        analysis.canAnalyze = true;
+        analysis.category = 'image';
+        
+        try {
+            // Read image data
+            const imageData = await readFileAsDataURL(file);
+            analysis.preview = imageData;
+            
+            // Get image dimensions
+            const dimensions = await getImageDimensions(imageData);
+            analysis.metadata = {
+                width: dimensions.width,
+                height: dimensions.height,
+                aspectRatio: (dimensions.width / dimensions.height).toFixed(2),
+                megapixels: ((dimensions.width * dimensions.height) / 1000000).toFixed(2)
+            };
+        } catch (error) {
+            console.error('Error analyzing image:', error);
+        }
+    }
+    
+    // Text file analysis
+    else if (file.type === 'text/plain') {
+        analysis.canAnalyze = true;
+        analysis.category = 'text';
+        
+        try {
+            const content = await readFileAsText(file);
+            analysis.metadata = {
+                lines: content.split('\n').length,
+                words: content.split(/\s+/).filter(w => w.length > 0).length,
+                characters: content.length,
+                preview: content.substring(0, 200)
+            };
+        } catch (error) {
+            console.error('Error analyzing text file:', error);
+        }
+    }
+    
+    // PDF analysis
+    else if (file.type === 'application/pdf') {
+        analysis.canAnalyze = true;
+        analysis.category = 'pdf';
+        analysis.metadata = {
+            info: 'PDF document - Content extraction requires backend processing'
+        };
+    }
+    
+    // Document analysis
+    else if (file.type.includes('word') || file.type.includes('document')) {
+        analysis.canAnalyze = true;
+        analysis.category = 'document';
+        analysis.metadata = {
+            info: 'Word document - Content extraction requires backend processing'
+        };
+    }
+    
+    return analysis;
+}
+
+/**
+ * Format file size
+ */
+function formatFileSize(bytes) {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
+}
+
+/**
+ * Read file as Data URL
+ */
+function readFileAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = (e) => reject(e);
+        reader.readAsDataURL(file);
+    });
+}
+
+/**
+ * Read file as text
+ */
+function readFileAsText(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = (e) => reject(e);
+        reader.readAsText(file);
+    });
+}
+
+/**
+ * Get image dimensions
+ */
+function getImageDimensions(dataUrl) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+            resolve({ width: img.width, height: img.height });
+        };
+        img.onerror = reject;
+        img.src = dataUrl;
+    });
+}
+
+/**
+ * Generate question about uploaded file
+ */
+function generateFileQuestion(file, analysis) {
+    const fileName = file.name;
+    
+    if (analysis.category === 'image') {
+        return `Can you help me analyze this image: ${fileName}? What can you tell me about it?`;
+    } else if (analysis.category === 'text') {
+        return `I've uploaded a text file "${fileName}". Can you help me understand or summarize its content?`;
+    } else if (analysis.category === 'pdf') {
+        return `I've uploaded a PDF document "${fileName}". Can you help me extract information from it?`;
+    } else if (analysis.category === 'document') {
+        return `I've uploaded a Word document "${fileName}". Can you help me analyze or summarize it?`;
+    } else {
+        return `I've uploaded a file "${fileName}". Can you help me with it?`;
+    }
+}
+
+/**
+ * Show file preview in chat with analysis
+ */
+function showFilePreview(file, analysis) {
+    const messageDiv = document.createElement('div');
+    messageDiv.className = 'message message-user';
+    const time = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    
+    let previewContent = `<div class="file-attachment">
+        <div class="file-header">
+            <strong>📎 ${escapeHtml(file.name)}</strong>
+            <span class="file-size">${analysis.sizeFormatted}</span>
+        </div>`;
+    
+    // Add metadata
+    if (Object.keys(analysis.metadata).length > 0) {
+        previewContent += '<div class="file-metadata">';
+        
+        if (analysis.category === 'image') {
+            previewContent += `
+                <div>📐 ${analysis.metadata.width} × ${analysis.metadata.height} px</div>
+                <div>🖼️ ${analysis.metadata.megapixels} MP</div>
+            `;
+        } else if (analysis.category === 'text') {
+            previewContent += `
+                <div>� ${analysis.metadata.lines} lines</div>
+                <div>📊 ${analysis.metadata.words} words</div>
+            `;
+        }
+        
+        previewContent += '</div>';
+    }
+    
+    previewContent += '</div>';
+    
+    messageDiv.innerHTML = `
+        <div class="message-content-wrapper">
+            <div class="message-content file-content">${previewContent}</div>
+            <div class="message-footer">
+                <span class="message-time">${time}</span>
+            </div>
+        </div>
+    `;
+    
+    chatMessages.appendChild(messageDiv);
+    
+    // Add image preview if available
+    if (analysis.category === 'image' && analysis.preview) {
+        const contentDiv = messageDiv.querySelector('.file-attachment');
+        const img = document.createElement('img');
+        img.src = analysis.preview;
+        img.className = 'file-image-preview';
+        img.style.cssText = `
+            max-width: 100%;
+            max-height: 200px;
+            border-radius: var(--radius-md);
+            margin-top: var(--spacing-md);
+            display: block;
+        `;
+        contentDiv.appendChild(img);
+    }
+    
+    scrollToBottom();
+    
+    showToast('✓ File analyzed successfully', 'success');
+}
+
+/**
+ * Upload file to server (placeholder for future implementation)
+ */
+async function uploadFile(file) {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('session_id', currentSessionId);
+    
+    try {
+        const response = await fetch(`${API_BASE_URL}/api/v1/chat/upload`, {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${officerData.access_token}`
+            },
+            credentials: 'include',
+            body: formData
+        });
+        
+        if (!response.ok) {
+            throw new Error('Upload failed');
+        }
+        
+        const data = await response.json();
+        showToast('File uploaded successfully', 'success');
+        return data;
+        
+    } catch (error) {
+        console.error('File upload error:', error);
+        showToast('Failed to upload file', 'error');
+        throw error;
+    }
+}
