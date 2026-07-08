@@ -281,7 +281,6 @@ class Application(Base):
     field_visit_scheduled = Column(Boolean, default=False)
     is_overdue = Column(Boolean, default=False)
     priority_flag = Column(Boolean, default=False)
-    rejection_count = Column(Integer, default=0)
     notes = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -300,6 +299,10 @@ class Application(Base):
         Index('idx_app_status', 'current_status'),
         Index('idx_app_type', 'application_type'),
         Index('idx_app_submission_date', 'submission_date'),
+        # Composite indexes for common query patterns (performance optimization)
+        Index('idx_app_officer_status', 'assigned_officer_id', 'current_status'),
+        Index('idx_app_officer_overdue', 'assigned_officer_id', 'is_overdue'),
+        Index('idx_app_officer_type', 'assigned_officer_id', 'application_type'),
     )
     
     # Relationships

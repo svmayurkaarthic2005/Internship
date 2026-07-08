@@ -4,7 +4,7 @@
  */
 
 // Configuration
-const API_BASE_URL = 'http://localhost:8000';
+const API_BASE_URL = 'http://localhost:8001';
 window.API_BASE_URL = API_BASE_URL; // Make it globally available
 
 // DOM Elements
@@ -64,13 +64,10 @@ async function checkExistingSession() {
         try {
             const data = JSON.parse(officerData);
             
-            // Verify session is still valid
+            // Verify session is still valid (using HTTPOnly cookie)
             const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
                 method: 'GET',
-                headers: {
-                    'Authorization': `Bearer ${data.access_token}`
-                },
-                credentials: 'include'
+                credentials: 'include'  // Cookie sent automatically
             });
             
             if (response.ok) {
@@ -239,9 +236,9 @@ async function handleLogin(event) {
             // Login successful
             console.log('Login successful:', data);
             
-            // Save officer data to sessionStorage
+            // Save officer data to sessionStorage (NO TOKEN - using HTTPOnly cookie only)
             const officerData = {
-                access_token: data.data.access_token,
+                // access_token removed - token is now in HTTPOnly cookie only
                 officer_id: data.data.officer_id,
                 officer_name: data.data.officer_name,
                 officer_name_tamil: data.data.officer_name_tamil,
@@ -311,13 +308,10 @@ async function checkAuth() {
     try {
         const data = JSON.parse(officerData);
         
-        // Verify session is still valid
+        // Verify session is still valid (using HTTPOnly cookie)
         const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
             method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${data.access_token}`
-            },
-            credentials: 'include'
+            credentials: 'include'  // Cookie sent automatically
         });
         
         if (!response.ok) {

@@ -155,10 +155,7 @@ async function checkAuth() {
         const timeoutId = setTimeout(() => controller.abort(), 8000);
         
         const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
-            headers: {
-                'Authorization': `Bearer ${data.access_token}`
-            },
-            credentials: 'include',
+            credentials: 'include',  // Cookie sent automatically
             signal: controller.signal
         });
         
@@ -171,8 +168,8 @@ async function checkAuth() {
         }
         
         const result = await response.json();
-        // Merge: keep access_token from sessionStorage, enrich with server profile data
-        return { ...data, ...result.data, access_token: data.access_token };
+        // Merge: keep profile data from sessionStorage, enrich with server profile data
+        return { ...data, ...result.data };
         
     } catch (error) {
         console.error('Auth check failed:', error);
@@ -226,10 +223,9 @@ async function createNewSession() {
         const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions`, {
             method: 'POST',
             headers: {
-                'Authorization': `Bearer ${officerData.access_token}`,
                 'Content-Type': 'application/json'
             },
-            credentials: 'include',
+            credentials: 'include',  // Cookie sent automatically
             signal: controller.signal
         });
         
@@ -406,10 +402,9 @@ async function callChatAPI(message, history = []) {
     const response = await fetch(`${API_BASE_URL}/api/v1/chat`, {
         method: 'POST',
         headers: {
-            'Authorization': `Bearer ${officerData.access_token}`,
             'Content-Type': 'application/json'
         },
-        credentials: 'include',
+        credentials: 'include',  // Cookie sent automatically
         body: JSON.stringify({
             message: message,
             session_id: currentSessionId,
@@ -681,10 +676,7 @@ async function loadSessionHistory() {
     
     try {
         const response = await fetch(`${API_BASE_URL}/api/v1/chat/sessions`, {
-            headers: {
-                'Authorization': `Bearer ${officerData.access_token}`
-            },
-            credentials: 'include',
+            credentials: 'include',  // Cookie sent automatically
             signal: controller.signal
         });
         

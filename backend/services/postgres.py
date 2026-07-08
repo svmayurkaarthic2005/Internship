@@ -9,7 +9,8 @@ from uuid import UUID
 
 from backend.models import (
     Application, SISOfficer, SurveyNumber, SubDivision, 
-    Owner, SurveyOwnership, FieldVisit, WorkflowHistory
+    Owner, SurveyOwnership, FieldVisit, WorkflowHistory,
+    ApplicationSubDivision, Block, Ward, Town
 )
 from backend.schemas import OfficerContext
 from backend.utils.logger import get_logger
@@ -20,39 +21,80 @@ logger = get_logger(__name__)
 async def get_officer_applications(
     db: AsyncSession,
     officer: OfficerContext,
-    status: Optional[str] = None,
+    status: Optional[Any] = None,
     application_type: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Get applications assigned to officer with optional filters
+    Get applications assigned to officer with optional filters (status can be str or list of str).
+    Eagerly loads the full location hierarchy: SurveyNumber → Block → Ward → Town
+    so that town_name and ward_number are populated instead of N/A.
     """
+    # VALIDATION: Check officer context
+    if not officer or not officer.officer_id:
+        logger.error("Invalid officer context provided to get_officer_applications")
+        return {"count": 0, "applications": [], "error": "Invalid officer context"}
+    
     try:
-        query = select(Application).where(
+        from sqlalchemy.orm import selectinload, joinedload
+        query = select(Application).options(
+            selectinload(Application.application_sub_divisions).joinedload(ApplicationSubDivision.sub_division),
+            joinedload(Application.survey_number).joinedload(SurveyNumber.block).joinedload(Block.ward).joinedload(Ward.town)
+        ).where(
             Application.assigned_officer_id == officer.officer_id
         )
         
         if status:
-            query = query.where(Application.current_status == status)
+            if isinstance(status, list):
+                query = query.where(Application.current_status.in_(status))
+            else:
+                query = query.where(Application.current_status == status)
         
         if application_type:
-            query = query.where(Application.application_type == application_type)
+            if application_type == "ISD":
+                query = query.where(Application.application_type.in_(["ISD", "MERGE"]))
+            else:
+                query = query.where(Application.application_type == application_type)
         
         result = await db.execute(query)
         applications = result.scalars().all()
         
+        app_rows = []
+        for app in applications:
+            sn = app.survey_number
+            block = sn.block if sn else None
+            ward = block.ward if block else None
+            town = ward.town if ward else None
+            
+            # VALIDATION: Log missing relationships for debugging
+            if not sn:
+                logger.warning(f"Application {app.application_number} missing survey_number relationship")
+            elif not block:
+                logger.warning(f"Survey {sn.survey_no} (app {app.application_number}) missing block relationship")
+            elif not ward:
+                logger.warning(f"Block {block.block_number} (app {app.application_number}) missing ward relationship")
+            elif not town:
+                logger.warning(f"Ward {ward.ward_number} (app {app.application_number}) missing town relationship")
+            
+            app_rows.append({
+                "application_number": app.application_number,
+                "type": app.application_type,
+                "status": app.current_status,
+                "stage": app.current_stage,
+                "submission_date": app.submission_date.isoformat(),
+                "is_overdue": app.is_overdue,
+                "town_name": town.name if town else "N/A",
+                "ward_number": ward.ward_number if ward else "N/A",
+                "block_number": block.block_number if block else "N/A",
+                "included_subdivisions": ", ".join([
+                    assoc.sub_division.sub_division_no
+                    for assoc in app.application_sub_divisions
+                    if assoc.sub_division and assoc.sub_division.sub_division_no
+                ]) or "None"
+            })
+        
         return {
-            "count": len(applications),
-            "applications": [
-                {
-                    "application_number": app.application_number,
-                    "type": app.application_type,
-                    "status": app.current_status,
-                    "stage": app.current_stage,
-                    "submission_date": app.submission_date.isoformat(),
-                    "is_overdue": app.is_overdue
-                }
-                for app in applications
-            ]
+            "count": len(app_rows),
+            "applications": app_rows
         }
     except Exception as e:
         logger.error(f"Error getting officer applications: {e}")
@@ -61,17 +103,20 @@ async def get_officer_applications(
 
 async def get_pending_applications(
     db: AsyncSession,
-    officer: OfficerContext
+    officer: OfficerContext,
+    application_type: Optional[str] = None,
+    status: Optional[str] = "pending"
 ) -> Dict[str, Any]:
     """
-    Get pending applications for officer
+    Get applications for officer with optional status (defaults to pending)
     """
-    return await get_officer_applications(db, officer, status="pending")
+    return await get_officer_applications(db, officer, status=status, application_type=application_type)
 
 
 async def get_overdue_applications(
     db: AsyncSession,
-    officer: OfficerContext
+    officer: OfficerContext,
+    application_type: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Get overdue applications for officer
@@ -84,6 +129,12 @@ async def get_overdue_applications(
             )
         )
         
+        if application_type:
+            if application_type == "ISD":
+                query = query.where(Application.application_type.in_(["ISD", "MERGE"]))
+            else:
+                query = query.where(Application.application_type == application_type)
+            
         result = await db.execute(query)
         applications = result.scalars().all()
         
@@ -93,6 +144,8 @@ async def get_overdue_applications(
                 {
                     "application_number": app.application_number,
                     "type": app.application_type,
+                    "status": app.current_status,
+                    "stage": app.current_stage,
                     "submission_date": app.submission_date.isoformat(),
                     "days_overdue": (datetime.now().date() - app.submission_date).days - 15
                 }
@@ -152,12 +205,17 @@ async def get_officer_workload(
             )
         )
         
+        isd_val = isd_count.scalar() or 0
+        nisd_val = nisd_count.scalar() or 0
+        merge_val = merge_count.scalar() or 0
+        overdue_val = overdue_count.scalar() or 0
+        
         return {
-            "total_active": isd_count.scalar() + nisd_count.scalar() + merge_count.scalar(),
-            "ISD": isd_count.scalar(),
-            "NISD": nisd_count.scalar(),
-            "MERGE": merge_count.scalar(),
-            "overdue": overdue_count.scalar()
+            "total_active": isd_val + nisd_val + merge_val,
+            "ISD": isd_val,
+            "NISD": nisd_val,
+            "MERGE": merge_val,
+            "overdue": overdue_val
         }
     except Exception as e:
         logger.error(f"Error getting officer workload: {e}")
@@ -169,10 +227,15 @@ async def get_application_detail(
     application_number: str
 ) -> Dict[str, Any]:
     """
-    Get detailed information about a specific application
+    Get detailed information about a specific application including applicant details and sub-divisions
     """
     try:
-        query = select(Application).where(
+        from sqlalchemy.orm import joinedload, selectinload
+        query = select(Application).options(
+            joinedload(Application.applicant),
+            joinedload(Application.survey_number),
+            selectinload(Application.application_sub_divisions).joinedload(ApplicationSubDivision.sub_division)
+        ).where(
             Application.application_number == application_number
         )
         result = await db.execute(query)
@@ -180,7 +243,52 @@ async def get_application_detail(
         
         if not app:
             return {"found": False, "message": f"Application {application_number} not found"}
-        
+            
+        # Compile proposed sub-divisions with full detail
+        sub_divisions_list = []
+        proposed_sub_divisions = []
+        for assoc in app.application_sub_divisions:
+            sub_div_no = assoc.proposed_sub_division_no or (
+                assoc.sub_division.sub_division_no if assoc.sub_division else None
+            )
+            if sub_div_no:
+                sub_divisions_list.append(sub_div_no)
+                proposed_sub_divisions.append({
+                    "proposed_sub_division_no": sub_div_no,
+                    "proposed_area_sqm": (
+                        float(assoc.proposed_area_sqm) if assoc.proposed_area_sqm
+                        else (float(assoc.sub_division.area_sqm) if assoc.sub_division and assoc.sub_division.area_sqm else None)
+                    ),
+                    "status": assoc.status or "pending",
+                })
+
+        # Fetch documents
+        from backend.models import ApplicationDocument, PattaTransfer
+        doc_query = select(ApplicationDocument).where(ApplicationDocument.application_id == app.id)
+        doc_result = await db.execute(doc_query)
+        docs = doc_result.scalars().all()
+
+        documents_list = [
+            {
+                "document_type": d.document_type,
+                "document_name": d.document_name,
+                "is_uploaded": d.is_uploaded,
+                "is_verified": d.is_verified
+            }
+            for d in docs
+        ]
+
+        # Count patta transfers for this application
+        pt_query = select(PattaTransfer).where(PattaTransfer.application_id == app.id)
+        pt_result = await db.execute(pt_query)
+        patta_transfers = pt_result.scalars().all()
+
+        # Survey totals for area comparison
+        survey_total_area = float(app.survey_number.total_area_sqm) if app.survey_number and app.survey_number.total_area_sqm else None
+        proposed_total_area = sum(
+            sd["proposed_area_sqm"] for sd in proposed_sub_divisions if sd["proposed_area_sqm"]
+        ) if proposed_sub_divisions else None
+
         return {
             "found": True,
             "application_number": app.application_number,
@@ -192,7 +300,30 @@ async def get_application_detail(
             "field_visit_date": app.field_visit_date.isoformat() if app.field_visit_date else None,
             "is_overdue": app.is_overdue,
             "priority_flag": app.priority_flag,
-            "rejection_count": app.rejection_count
+            "applicant_name": app.applicant.name if app.applicant else None,
+            "applicant_mobile": app.applicant.mobile if app.applicant else None,
+            "applicant_email": app.applicant.email if app.applicant else None,
+            "applicant_address": app.applicant.address if app.applicant else None,
+            "applicant_aadhaar_last4": app.applicant.aadhaar_last4 if app.applicant else None,
+            "included_subdivisions": ", ".join(sub_divisions_list) if sub_divisions_list else "None",
+            "proposed_sub_divisions": proposed_sub_divisions,
+            "proposed_sub_divisions_count": len(proposed_sub_divisions),
+            "patta_transfers_count": len(patta_transfers),
+            "patta_transfers": [
+                {
+                    "transfer_order_number": pt.transfer_order_number,
+                    "status": pt.status
+                }
+                for pt in patta_transfers
+            ],
+            "survey_no": app.survey_number.survey_no if app.survey_number else "N/A",
+            "survey_total_area_sqm": survey_total_area,
+            "proposed_total_area_sqm": proposed_total_area,
+            "area_match": abs(survey_total_area - proposed_total_area) < 0.01 if (survey_total_area and proposed_total_area) else None,
+            "declared_reason": app.declared_reason,
+            "sale_deed_number": app.sale_deed_number,
+            "sale_deed_registered": app.sale_deed_registered,
+            "documents": documents_list
         }
     except Exception as e:
         logger.error(f"Error getting application detail: {e}")
@@ -284,7 +415,7 @@ async def get_survey_owners(
     survey_no: str
 ) -> Dict[str, Any]:
     """
-    Get ownership information for a survey number
+    Get ownership information for a survey number, including per-subdivision owners.
     """
     try:
         # First get survey
@@ -297,29 +428,35 @@ async def get_survey_owners(
         if not survey:
             return {"found": False, "message": f"Survey number {survey_no} not found"}
         
-        # Get ownerships
-        ownership_query = select(SurveyOwnership, Owner).join(
+        # Get all ownerships (both survey-level and sub-division-level)
+        from backend.models import SubDivision
+        ownership_query = select(SurveyOwnership, Owner, SubDivision).join(
             Owner, SurveyOwnership.owner_id == Owner.id
+        ).outerjoin(
+            SubDivision, SurveyOwnership.sub_division_id == SubDivision.id
         ).where(
             SurveyOwnership.survey_number_id == survey.id
-        )
+        ).order_by(SubDivision.sub_division_no)
         
         result = await db.execute(ownership_query)
         ownerships = result.all()
         
+        # Group by sub-division (None = survey-level)
+        owners_list = []
+        for ownership, owner, subdivision in ownerships:
+            owners_list.append({
+                "name": owner.name,
+                "name_tamil": owner.name_tamil,
+                "sub_division": subdivision.sub_division_no if subdivision else "Survey Level",
+                "ownership_share": ownership.ownership_share,
+                "ownership_type": ownership.ownership_type,
+                "is_joint_owner": ownership.is_joint_owner
+            })
+        
         return {
             "found": True,
             "survey_no": survey_no,
-            "owners": [
-                {
-                    "name": owner.name,
-                    "name_tamil": owner.name_tamil,
-                    "ownership_share": ownership.ownership_share,
-                    "ownership_type": ownership.ownership_type,
-                    "is_joint_owner": ownership.is_joint_owner
-                }
-                for ownership, owner in ownerships
-            ]
+            "owners": owners_list
         }
     except Exception as e:
         logger.error(f"Error getting survey owners: {e}")
@@ -351,6 +488,9 @@ async def get_unscheduled_visits(
             "applications": [
                 {
                     "application_number": app.application_number,
+                    "type": app.application_type,
+                    "status": app.current_status,
+                    "stage": app.current_stage,
                     "submission_date": app.submission_date.isoformat(),
                     "days_since_submission": (datetime.now().date() - app.submission_date).days
                 }
@@ -360,6 +500,46 @@ async def get_unscheduled_visits(
     except Exception as e:
         logger.error(f"Error getting unscheduled visits: {e}")
         return {"count": 0, "applications": [], "error": str(e)}
+
+
+async def get_field_visits(
+    db: AsyncSession,
+    officer: OfficerContext,
+    status_filter: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Get field visits for the officer with optional scheduled/unscheduled filtering
+    """
+    try:
+        from sqlalchemy.orm import joinedload
+        query = select(FieldVisit).options(
+            joinedload(FieldVisit.application).joinedload(Application.survey_number)
+        ).where(
+            FieldVisit.officer_id == officer.officer_id
+        )
+        
+        if status_filter:
+            query = query.where(FieldVisit.status == status_filter)
+            
+        result = await db.execute(query)
+        visits = result.scalars().all()
+        
+        return {
+            "count": len(visits),
+            "field_visits": [
+                {
+                    "application_number": visit.application.application_number if visit.application else "N/A",
+                    "survey_no": visit.application.survey_number.survey_no if visit.application and visit.application.survey_number else "N/A",
+                    "application_type": visit.application.application_type if visit.application else "N/A",
+                    "status": visit.status,
+                    "field_visit_date": visit.scheduled_date.isoformat() if visit.scheduled_date else None
+                }
+                for visit in visits
+            ]
+        }
+    except Exception as e:
+        logger.error(f"Error getting field visits: {e}")
+        return {"count": 0, "field_visits": [], "error": str(e)}
 
 
 async def get_next_subdivision_number(
