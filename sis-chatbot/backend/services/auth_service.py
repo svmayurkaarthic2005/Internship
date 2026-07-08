@@ -5,6 +5,19 @@ from datetime import datetime, timedelta
 from typing import Optional, Dict, List
 from uuid import UUID
 from jose import jwt, JWTError
+
+# Workaround for passlib + bcrypt >= 4.0.0 bug where passlib checks for a wraparound bug and crashes.
+# Newer bcrypt versions raise ValueError if password is > 72 bytes, whereas older ones silently truncated.
+import bcrypt
+orig_hashpw = bcrypt.hashpw
+def patched_hashpw(password, salt):
+    if isinstance(password, str):
+        password = password.encode('utf-8')
+    if len(password) > 72:
+        password = password[:72]
+    return orig_hashpw(password, salt)
+bcrypt.hashpw = patched_hashpw
+
 from passlib.context import CryptContext
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select

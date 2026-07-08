@@ -147,6 +147,19 @@ Response guidelines:
 - Format lists and data clearly for readability
 - If you don't know the answer, say so clearly - don't make up information
 
+FORMATTING RULES:
+- When displaying tabular data (like survey numbers and subdivisions), format as a proper markdown table
+- Example table format:
+  | Survey Number | Sub-Division |
+  | --- | --- |
+  | 45 | 45/1, 45/2, 45/3 |
+  | 67 | 67/1A, 67/1B, 67/2 |
+  
+- For jurisdiction chains, always show the complete hierarchy:
+  District → Taluk → Town → Ward → Block
+  
+- When listing survey subdivisions in a table, put all subdivisions for each survey number in one cell
+
 IMPORTANT: When a user asks "show all X" or "list all Y", you MUST display the actual data from the structured data or context provided. Do NOT explain the process of how to retrieve it."""
 
     # Build structured data section
@@ -264,7 +277,13 @@ def parse_intent(message: str) -> str:
     if any(word in message_lower for word in ["overdue", "late", "delayed", "காலதாமதமான"]):
         return "overdue_applications"
     
-    if any(word in message_lower for word in ["pending", "waiting", "ward", "நிலுவையில்"]):
+    if "survey" in message_lower and "ward" in message_lower and any(word in message_lower for word in ["show", "list", "all", "within"]):
+        return "ward_surveys"
+    
+    if "survey" in message_lower and "block" in message_lower and any(word in message_lower for word in ["show", "list", "all", "within"]):
+        return "block_surveys"
+    
+    if any(word in message_lower for word in ["pending", "waiting", "நிலுவையில்"]) and "ward" not in message_lower:
         return "pending_applications"
     
     if "field visit" in message_lower or "schedule" in message_lower or "visit date" in message_lower:

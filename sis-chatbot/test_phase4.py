@@ -117,8 +117,8 @@ class Phase4Tester:
                 response = await client.post(
                     f"{self.base_url}/api/v1/auth/login",
                     json={
-                        "email": "test.officer@tnrd.gov.in",
-                        "password": "test123"
+                        "email": "arjun.kumar@sis.tn.gov.in",
+                        "password": "Test@1234"
                     },
                     timeout=10.0
                 )
@@ -190,7 +190,7 @@ class Phase4Tester:
                         "session_id": self.session_id,
                         "language": "auto"
                     },
-                    timeout=30.0  # Allow time for LLM response
+                    timeout=300.0  # Allow time for LLM response
                 )
                 
                 if response.status_code == 200:

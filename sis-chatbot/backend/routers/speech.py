@@ -84,7 +84,7 @@ async def transcribe_audio(
                 detail="Empty audio file"
             )
         
-        logger.info(f"Processing audio file: {audio.filename} ({len(file_content)} bytes), Officer: {current_officer.get('officer_id', 'unknown')}")
+        logger.info(f"Processing audio file: {audio.filename} ({len(file_content)} bytes), Officer: {current_officer.officer_id}")
         
         # Process audio
         result = await speech_service.process_audio_file(file_content, audio.filename)

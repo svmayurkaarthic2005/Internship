@@ -23,7 +23,8 @@ from backend.services.postgres import (
     get_survey_detail,
     get_survey_owners,
     get_unscheduled_visits,
-    get_next_subdivision_number
+    get_next_subdivision_number,
+    get_ward_surveys
 )
 from backend.models import ChatSession, ChatMessage
 from backend.utils.logger import get_logger
@@ -115,6 +116,18 @@ async def process_chat(
                 survey_no = survey_match.group(0)
                 structured_data = await get_next_subdivision_number(db, survey_no)
                 structured_data["query_type"] = "Next Sub-division Number"
+        
+        elif intent == "ward_surveys" or intent == "block_surveys":
+            # Extract ward and block identifiers from message
+            import re
+            ward_match = re.search(r'(?:ward\s*)?(\d+)', message, re.IGNORECASE)
+            block_match = re.search(r'(?:block\s*)?([A-Z]?\d+)', message, re.IGNORECASE)
+            
+            if ward_match:
+                ward_id = ward_match.group(1)
+                block_id = block_match.group(1) if block_match else None
+                structured_data = await get_ward_surveys(db, ward_id, block_id)
+                structured_data["query_type"] = "Ward Survey Numbers and Sub-divisions"
         
         # Step 4: Get RAG context from ChromaDB
         rag_context = get_rag_context(message, language, n_results=5)
@@ -242,6 +255,18 @@ async def process_chat_stream(
                 survey_no = survey_match.group(0)
                 structured_data = await get_next_subdivision_number(db, survey_no)
                 structured_data["query_type"] = "Next Sub-division Number"
+        
+        elif intent == "ward_surveys" or intent == "block_surveys":
+            # Extract ward and block identifiers from message
+            import re
+            ward_match = re.search(r'(?:ward\s*)?(\d+)', message, re.IGNORECASE)
+            block_match = re.search(r'(?:block\s*)?([A-Z]?\d+)', message, re.IGNORECASE)
+            
+            if ward_match:
+                ward_id = ward_match.group(1)
+                block_id = block_match.group(1) if block_match else None
+                structured_data = await get_ward_surveys(db, ward_id, block_id)
+                structured_data["query_type"] = "Ward Survey Numbers and Sub-divisions"
         
         # Step 4: Get RAG context from ChromaDB
         rag_context = get_rag_context(message, language, n_results=5)

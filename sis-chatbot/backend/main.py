@@ -1,11 +1,20 @@
 """
 FastAPI main application entry point
 """
+import sys
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
+
+# Force UTF-8 output on Windows to prevent UnicodeEncodeError crashes on emoji print statements
+if sys.platform == "win32":
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+        sys.stderr.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
 
 from backend.config import settings
 from backend.database import engine, Base

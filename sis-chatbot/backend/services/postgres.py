@@ -204,17 +204,40 @@ async def get_survey_detail(
     survey_no: str
 ) -> Dict[str, Any]:
     """
-    Get details about a survey number
+    Get details about a survey number including full jurisdiction chain
     """
     try:
-        query = select(SurveyNumber).where(
+        from backend.models import Block, Ward, Town, Taluk, District
+        
+        # Get survey with all related jurisdiction data
+        query = select(
+            SurveyNumber,
+            Block,
+            Ward,
+            Town,
+            Taluk,
+            District
+        ).join(
+            Block, SurveyNumber.block_id == Block.id
+        ).join(
+            Ward, Block.ward_id == Ward.id
+        ).join(
+            Town, Ward.town_id == Town.id
+        ).join(
+            Taluk, Town.taluk_id == Taluk.id
+        ).join(
+            District, Taluk.district_id == District.id
+        ).where(
             SurveyNumber.survey_no == survey_no
         )
-        result = await db.execute(query)
-        survey = result.scalar_one_or_none()
         
-        if not survey:
+        result = await db.execute(query)
+        row = result.first()
+        
+        if not row:
             return {"found": False, "message": f"Survey number {survey_no} not found"}
+        
+        survey, block, ward, town, taluk, district = row
         
         # Get sub-divisions
         subdiv_query = select(SubDivision).where(
@@ -234,6 +257,13 @@ async def get_survey_detail(
             "patta_number": survey.patta_number,
             "has_encroachment": survey.has_encroachment,
             "has_litigation": survey.has_litigation,
+            "jurisdiction": {
+                "district": district.name,
+                "taluk": taluk.name,
+                "town": town.name,
+                "ward": ward.ward_name,
+                "block": block.block_name
+            },
             "sub_divisions_count": len(subdivisions),
             "sub_divisions": [
                 {
@@ -375,4 +405,126 @@ async def get_next_subdivision_number(
         }
     except Exception as e:
         logger.error(f"Error getting next subdivision number: {e}")
+        return {"found": False, "error": str(e)}
+
+
+async def get_ward_surveys(
+    db: AsyncSession,
+    ward_identifier: str,
+    block_identifier: str = None
+) -> Dict[str, Any]:
+    """
+    Get all survey numbers and subdivisions within a ward (and optionally a specific block)
+    
+    Args:
+        db: Database session
+        ward_identifier: Ward number or name (e.g., "12", "Ward 12", "5")
+        block_identifier: Optional block identifier (e.g., "B1", "Block B1")
+        
+    Returns:
+        Dictionary with survey numbers grouped by block with their subdivisions
+    """
+    try:
+        from backend.models import Block, Ward, Town, Taluk, District
+        
+        # Extract ward number from identifier
+        import re
+        ward_num_match = re.search(r'\d+', ward_identifier)
+        ward_num = ward_num_match.group(0) if ward_num_match else ward_identifier
+        
+        # Build base query
+        query = select(
+            SurveyNumber,
+            Block,
+            Ward,
+            Town,
+            Taluk,
+            District
+        ).join(
+            Block, SurveyNumber.block_id == Block.id
+        ).join(
+            Ward, Block.ward_id == Ward.id
+        ).join(
+            Town, Ward.town_id == Town.id
+        ).join(
+            Taluk, Town.taluk_id == Taluk.id
+        ).join(
+            District, Taluk.district_id == District.id
+        ).where(
+            Ward.ward_number == ward_num
+        )
+        
+        # Add block filter if specified
+        if block_identifier:
+            block_num_match = re.search(r'[A-Z]?\d+', block_identifier.upper())
+            block_num = block_num_match.group(0) if block_num_match else block_identifier
+            query = query.where(Block.block_number == block_num)
+        
+        result = await db.execute(query)
+        rows = result.all()
+        
+        if not rows:
+            return {
+                "found": False,
+                "message": f"No surveys found in Ward {ward_num}" + (f", Block {block_identifier}" if block_identifier else "")
+            }
+        
+        # Get first row for jurisdiction info
+        _, _, ward, town, taluk, district = rows[0]
+        
+        # Group surveys by block
+        surveys_by_block = {}
+        survey_ids = [row[0].id for row in rows]
+        
+        # Get all subdivisions for these surveys
+        subdiv_query = select(SubDivision).where(
+            and_(
+                SubDivision.survey_number_id.in_(survey_ids),
+                SubDivision.status == "active"
+            )
+        ).order_by(SubDivision.sub_division_no)
+        
+        subdiv_result = await db.execute(subdiv_query)
+        all_subdivisions = subdiv_result.scalars().all()
+        
+        # Create a mapping of survey_id to subdivisions
+        subdiv_map = {}
+        for sd in all_subdivisions:
+            if sd.survey_number_id not in subdiv_map:
+                subdiv_map[sd.survey_number_id] = []
+            subdiv_map[sd.survey_number_id].append(sd.sub_division_no)
+        
+        # Organize data
+        for survey, block, _, _, _, _ in rows:
+            block_key = block.block_name
+            
+            if block_key not in surveys_by_block:
+                surveys_by_block[block_key] = []
+            
+            subdivisions = subdiv_map.get(survey.id, [])
+            
+            surveys_by_block[block_key].append({
+                "survey_no": survey.survey_no,
+                "area_sqm": float(survey.total_area_sqm),
+                "land_type": survey.land_type,
+                "patta_number": survey.patta_number,
+                "subdivisions": subdivisions,
+                "subdivision_count": len(subdivisions)
+            })
+        
+        return {
+            "found": True,
+            "jurisdiction": {
+                "district": district.name,
+                "taluk": taluk.name,
+                "town": town.name,
+                "ward": ward.ward_name,
+                "ward_number": ward.ward_number
+            },
+            "total_surveys": len(rows),
+            "surveys_by_block": surveys_by_block
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting ward surveys: {e}")
         return {"found": False, "error": str(e)}

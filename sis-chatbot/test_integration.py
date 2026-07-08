@@ -227,7 +227,7 @@ class IntegrationTester:
                         "session_id": self.session_id,
                         "language": "auto"
                     },
-                    timeout=30.0  # Longer timeout for LLM
+                    timeout=300.0  # Longer timeout for LLM
                 )
                 
                 if response.status_code == 200:
@@ -247,7 +247,7 @@ class IntegrationTester:
                     print(f"❌ FAIL - Chat query returned status {response.status_code}")
                     self.tests_failed += 1
         except Exception as e:
-            print(f"❌ FAIL - Error: {e}")
+            print(f"❌ FAIL - Error: {type(e).__name__} {e}")
             self.tests_failed += 1
     
     async def test_jurisdiction(self):
@@ -301,7 +301,7 @@ class IntegrationTester:
                 self.tests_passed += 1  # Don't fail on this
                 
         except Exception as e:
-            print(f"⚠ WARNING - Error: {e}")
+            print(f"⚠ WARNING - Error: {type(e).__name__} {e}")
             print("   This test requires database to be seeded")
             self.tests_passed += 1  # Don't fail on this
     
