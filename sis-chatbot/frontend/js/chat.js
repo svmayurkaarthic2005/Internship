@@ -12,7 +12,7 @@ if (!window.API_BASE_URL) {
 // State Management
 let currentSessionId = null;
 let isTyping = false;
-let messageHistory = [];
+let messageHistory = []; // Managed by chatStorage.js
 let officerData = null;
 
 // DOM Elements
@@ -56,39 +56,32 @@ async function initChat() {
         updateOfficerInfo(officer);
         console.log('✓ Officer info updated');
         
-        // Create new chat session with retry
-        console.log('Step 3: Creating chat session...');
-        let sessionCreated = false;
-        let retries = 3;
+        // Create or load session
+        console.log('Step 3: Managing chat session...');
+        await loadOrCreateSession();
+        console.log('✓ Session ready:', currentSessionId);
         
-        while (!sessionCreated && retries > 0) {
-            try {
-                await createNewSession();
-                sessionCreated = true;
-                console.log('✓ Session created successfully');
-            } catch (error) {
-                retries--;
-                console.log(`Session creation failed, retries left: ${retries}`, error.message);
-                if (retries === 0) {
-                    throw new Error('Failed to create session after 3 attempts');
-                }
-                await new Promise(resolve => setTimeout(resolve, 1000));
+        // Load chat history from sessionStorage
+        console.log('Step 4: Loading chat history from sessionStorage...');
+        if (window.chatStorage) {
+            messageHistory = window.chatStorage.load();
+            console.log(`✓ Loaded ${messageHistory.length} messages from storage`);
+            
+            // Render previous messages if they exist
+            if (messageHistory.length > 0) {
+                renderMessagesFromHistory();
+            } else {
+                renderWelcomeMessage();
             }
+        } else {
+            console.warn('chatStorage not loaded, rendering welcome');
+            renderWelcomeMessage();
         }
-        
-        // Show welcome message
-        console.log('Step 4: Rendering welcome message...');
-        renderWelcomeMessage();
-        console.log('✓ Welcome message rendered');
         
         // Setup event listeners
         console.log('Step 5: Setting up event listeners...');
         setupEventListeners();
         console.log('✓ Event listeners setup');
-        
-        // Load session history (non-blocking)
-        console.log('Step 6: Loading session history...');
-        loadSessionHistory().catch(err => console.log('Could not load history:', err.message));
         
         // Initialize Lucide icons
         if (typeof lucide !== 'undefined') {
@@ -254,6 +247,50 @@ async function createNewSession() {
 }
 
 /**
+ * Load existing session from storage or create new one
+ */
+async function loadOrCreateSession() {
+    // Try to load session ID from sessionStorage
+    if (window.chatStorage) {
+        const savedSessionId = window.chatStorage.loadSessionId();
+        if (savedSessionId) {
+            currentSessionId = savedSessionId;
+            console.log('✓ Loaded existing session:', currentSessionId);
+            return;
+        }
+    }
+    
+    // No saved session, create new one
+    await createNewSession();
+    
+    // Save new session ID
+    if (window.chatStorage && currentSessionId) {
+        window.chatStorage.saveSessionId(currentSessionId);
+    }
+}
+
+/**
+ * Render messages from history stored in sessionStorage
+ */
+function renderMessagesFromHistory() {
+    if (!messageHistory || messageHistory.length === 0) {
+        renderWelcomeMessage();
+        return;
+    }
+    
+    // Clear chat
+    chatMessages.innerHTML = '';
+    
+    // Render each message
+    messageHistory.forEach(msg => {
+        renderMessage(msg.role, msg.content, msg.timestamp, msg.language || 'auto', true);
+    });
+    
+    // Scroll to bottom
+    scrollToBottom();
+}
+
+/**
  * Render welcome message
  */
 function renderWelcomeMessage() {
@@ -403,9 +440,42 @@ function updateLanguageIndicator(language) {
 async function sendMessage() {
     const text = messageInput.value.trim();
     
-    if (!text || isTyping || !currentSessionId) {
+    // Enhanced debugging
+    console.log('=== SEND MESSAGE DEBUG ===');
+    console.log('Text:', text);
+    console.log('isTyping:', isTyping);
+    console.log('currentSessionId:', currentSessionId);
+    console.log('officerData:', officerData ? 'Present' : 'NULL');
+    console.log('API_BASE_URL:', API_BASE_URL);
+    
+    if (!text) {
+        console.warn('❌ Cannot send: No text');
+        showToast('Please enter a message', 'warning');
         return;
     }
+    
+    if (isTyping) {
+        console.warn('❌ Cannot send: Already typing');
+        showToast('Please wait for the current response', 'warning');
+        return;
+    }
+    
+    if (!currentSessionId) {
+        console.error('❌ Cannot send: No session ID');
+        showToast('Session error. Please refresh the page.', 'error');
+        return;
+    }
+    
+    if (!officerData || !officerData.access_token) {
+        console.error('❌ Cannot send: No authentication token');
+        showToast('Authentication error. Please log in again.', 'error');
+        setTimeout(() => {
+            window.location.href = 'login.html';
+        }, 2000);
+        return;
+    }
+    
+    console.log('✓ All checks passed, sending message...');
     
     // Hide quick suggestions
     if (quickSuggestions) {
@@ -433,6 +503,12 @@ async function sendMessage() {
     }, 90000);
     
     try {
+        // Get chat history from sessionStorage for context (last 10 messages)
+        const chatHistory = window.chatStorage ? window.chatStorage.getForAPI(10) : [];
+        console.log('=== CHAT HISTORY FOR CONTEXT ===');
+        console.log(`📝 Including ${chatHistory.length} previous messages`);
+        console.log('History:', JSON.stringify(chatHistory, null, 2));
+        
         // Send to API
         const response = await fetch(`${API_BASE_URL}/api/v1/chat/stream`, {
             method: 'POST',
@@ -445,9 +521,12 @@ async function sendMessage() {
             body: JSON.stringify({
                 message: text,
                 session_id: currentSessionId,
-                language: 'auto'
+                language: 'auto',
+                chat_history: chatHistory
             })
         });
+        
+        console.log('✓ Request sent with chat history');
         
         // Remove typing indicator now that the server has responded
         removeTypingIndicator();
@@ -523,7 +602,7 @@ async function sendMessage() {
                         const parsed = JSON.parse(line.slice(6));
                         if (parsed.content) {
                             aiResponse += parsed.content;
-                            contentDiv.innerHTML = formatBotMessage(aiResponse);
+                            contentDiv.innerHTML = formatBotMessage(aiResponse.trimStart());
                             scrollToBottom();
                         }
                     } catch (e) {
@@ -541,7 +620,7 @@ async function sendMessage() {
                     const parsed = JSON.parse(line.slice(6));
                     if (parsed.content) {
                         aiResponse += parsed.content;
-                        contentDiv.innerHTML = formatBotMessage(aiResponse);
+                        contentDiv.innerHTML = formatBotMessage(aiResponse.trimStart());
                     }
                 } catch (e) {
                     console.warn('Could not parse final SSE JSON:', e);
@@ -557,23 +636,42 @@ async function sendMessage() {
         
         contentDiv.removeAttribute('id');
         
-        // Add to history
+        // Add to history and save to sessionStorage
         if (aiResponse) {
-            messageHistory.push({ role: 'assistant', content: aiResponse, timestamp: new Date().toISOString(), language: 'auto' });
+            if (window.chatStorage) {
+                window.chatStorage.addMessage('assistant', aiResponse, 'auto');
+            }
+            messageHistory = window.chatStorage ? window.chatStorage.load() : [];
         }
         
     } catch (error) {
         removeTypingIndicator();
+        console.error('=== SEND MESSAGE ERROR ===');
+        console.error('Error type:', error.name);
+        console.error('Error message:', error.message);
+        console.error('Full error:', error);
+        
         if (error.name === 'AbortError') {
+            console.error('Request timed out after 90 seconds');
             showToast('Response timed out. The AI may be busy — please try again.', 'warning');
+        } else if (error.message.includes('Failed to fetch')) {
+            console.error('Network error - cannot reach backend server');
+            showToast('Cannot connect to server. Please check if the backend is running.', 'error');
+        } else if (error.message.includes('401') || error.message.includes('403')) {
+            console.error('Authentication error');
+            showToast('Session expired. Please log in again.', 'error');
+            setTimeout(() => {
+                window.location.href = 'login.html';
+            }, 2000);
         } else {
-            console.error('Send message error:', error);
-            showToast('Failed to get response. Please try again.', 'error');
+            console.error('Unknown error occurred');
+            showToast(`Error: ${error.message}`, 'error');
         }
     } finally {
         clearTimeout(timeoutId);
         isTyping = false;
         handleInputChange();
+        console.log('=== SEND MESSAGE COMPLETE ===');
     }
 }
 
@@ -641,40 +739,66 @@ function renderMessage(role, content, timestamp, language, showCopy = true) {
     // Scroll to bottom
     scrollToBottom();
     
-    // Add to history
-    messageHistory.push({ role, content, timestamp, language });
+    // Add to history and save to sessionStorage
+    if (window.chatStorage) {
+        window.chatStorage.addMessage(role, content, language);
+    }
+    messageHistory = window.chatStorage ? window.chatStorage.load() : [];
 }
 
 /**
- * Format bot message with markdown-light
+ * Format bot message for display.
+ *
+ * Backend sends two kinds of responses:
+ *   1. Clean HTML  — built by build_html_response() in rag.py (tables, lists, etc.)
+ *   2. Plain text  — LLM free-text answer for general queries
+ *
+ * HTML responses are injected directly via innerHTML (trusted backend source).
+ * Plain text responses get light markdown conversion before injection.
  */
 function formatBotMessage(text) {
+    // Detect HTML: any opening tag at all (e.g. <table, <p, <ul, <strong …)
+    const hasHTML = /<[a-zA-Z][^>]*>/i.test(text);
+
+    if (hasHTML) {
+        // Trusted HTML from the backend — inject as-is.
+        // Just strip leading/trailing whitespace so no blank space appears
+        // above or below the table inside the bubble.
+        return text.trim();
+    }
+
+    // ── Plain text → light markdown conversion ───────────────────────
     let formatted = escapeHtml(text);
-    
-    // Bold text **text**
-    formatted = formatted.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
-    
-    // Inline code `code`
-    formatted = formatted.replace(/`(.*?)`/g, '<code>$1</code>');
-    
-    // Convert line breaks
+
+    // Bold: **text**
+    formatted = formatted.replace(/\*\*(.*?)\*\*/gs, '<strong>$1</strong>');
+
+    // Inline code: `code`
+    formatted = formatted.replace(/`([^`]+)`/g, '<code>$1</code>');
+
+    // Collapse 3+ blank lines → single blank line, then convert newlines → <br>
+    formatted = formatted.replace(/\n{3,}/g, '\n\n');
     formatted = formatted.replace(/\n/g, '<br>');
-    
-    // Bullet lists (• or -)
+
+    // Bullet lists: lines starting with • or -
     formatted = formatted.replace(/^[•\-]\s+(.+)$/gm, '<li>$1</li>');
-    if (formatted.includes('<li>')) {
-        formatted = formatted.replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>');
+    if (/<li>/.test(formatted)) {
+        formatted = formatted.replace(/(<li>[\s\S]*?<\/li>)/g, '<ul>$1</ul>');
     }
-    
-    // Numbered lists
-    formatted = formatted.replace(/^\d+\.\s+(.+)$/gm, '<li>$1</li>');
-    if (formatted.includes('<li>') && /^\d+\./.test(text)) {
-        formatted = formatted.replace(/(<li>.*<\/li>)/s, '<ol>$1</ol>');
+
+    // Numbered lists: lines starting with "1. "
+    if (/^\d+\.\s/.test(text)) {
+        formatted = formatted.replace(/^\d+\.\s+(.+)$/gm, '<li>$1</li>');
+        formatted = formatted.replace(/(<li>[\s\S]*?<\/li>)/g, '<ol>$1</ol>');
     }
-    
-    // Application Number chips
-    formatted = formatted.replace(/\b((?:ISD|NISD|MERGE)\/\w+\/\d+\/\d+)\b/gi, '<span class="suggestion-chip" data-app="$1" onclick="handleAppChipClick(this)" style="cursor:pointer; display:inline-block; margin:2px;">$1</span>');
-    
+
+    // Application number chips: ISD/…/…/…
+    formatted = formatted.replace(
+        /\b((?:ISD|NISD|MERGE)\/\w+\/\d+\/\d+)\b/gi,
+        '<span class="suggestion-chip" data-app="$1" onclick="handleAppChipClick(this)" ' +
+        'style="cursor:pointer;display:inline-block;margin:2px;">$1</span>'
+    );
+
     return formatted;
 }
 
@@ -842,8 +966,19 @@ async function handleNewChat() {
     chatMessages.innerHTML = '';
     messageHistory = [];
     
+    // Clear sessionStorage chat history
+    if (window.chatStorage) {
+        window.chatStorage.clear();
+        console.log('🗑️ Cleared chat history from sessionStorage');
+    }
+    
     // Create new session
     await createNewSession();
+    
+    // Save new session ID
+    if (window.chatStorage && currentSessionId) {
+        window.chatStorage.saveSessionId(currentSessionId);
+    }
     
     // Show welcome message
     renderWelcomeMessage();
@@ -853,9 +988,6 @@ async function handleNewChat() {
         quickSuggestions.style.display = 'block';
     }
     
-    // Reload session history
-    await loadSessionHistory();
-    
     showToast('New chat started', 'success');
 }
 
@@ -864,10 +996,28 @@ async function handleNewChat() {
  */
 async function handleLogout() {
     try {
+        console.log('🚪 Logging out...');
+        
+        // Clear officer data
         sessionStorage.removeItem('officer_data');
+        
+        // Clear chat history from sessionStorage
+        if (window.chatStorage) {
+            window.chatStorage.clear();
+            console.log('✓ Cleared chat history');
+        }
+        
+        // Clear session ID
+        sessionStorage.removeItem('sis_current_session_id');
+        
+        console.log('✓ All session data cleared');
+        
+        // Redirect to login
         window.location.href = 'login.html';
     } catch (error) {
         console.error('Logout error:', error);
+        // Still try to redirect even if clearing fails
+        window.location.href = 'login.html';
     }
 }
 
@@ -1083,12 +1233,40 @@ async function handleRecordingStop(audioBlob, duration) {
         console.warn('⚠️ Audio file is very small, may be empty or corrupted');
     }
     
+    // Get access token - with fallback to sessionStorage
+    let accessToken = null;
+    if (officerData && officerData.access_token) {
+        accessToken = officerData.access_token;
+        console.log('✓ Using access token from officerData');
+    } else {
+        // Fallback: try to get from sessionStorage
+        const storedData = sessionStorage.getItem('officer_data');
+        if (storedData) {
+            try {
+                const data = JSON.parse(storedData);
+                accessToken = data.access_token;
+                console.log('✓ Using access token from sessionStorage');
+            } catch (e) {
+                console.error('Failed to parse officer_data from sessionStorage:', e);
+            }
+        }
+    }
+    
+    if (!accessToken) {
+        console.error('❌ No access token available!');
+        showToast('Authentication error. Please refresh the page and try again.', 'error');
+        return;
+    }
+    
+    // Log token info (first 20 chars only for security)
+    console.log('🔐 Token preview:', accessToken.substring(0, 20) + '...');
+    
     // Show transcribing state
     showToast('⏳ Transcribing audio...', 'info');
     
     try {
         // Upload and transcribe
-        const result = await speechAPI.transcribe(audioBlob, officerData.access_token);
+        const result = await speechAPI.transcribe(audioBlob, accessToken);
         
         if (result.text && result.text.trim()) {
             // Fill input with transcribed text
@@ -1107,7 +1285,11 @@ async function handleRecordingStop(audioBlob, duration) {
         
         let errorMessage = 'Speech recognition failed. ';
         
-        if (error.message.includes('permission')) {
+        if (error.message.includes('Could not validate credentials')) {
+            errorMessage = '🔐 Authentication failed. Please refresh the page and log in again.';
+        } else if (error.message.includes('401')) {
+            errorMessage = '🔐 Session expired. Please refresh the page and log in again.';
+        } else if (error.message.includes('permission')) {
             errorMessage = '🎤 Microphone permission denied.';
         } else if (error.message.includes('not found')) {
             errorMessage = '🎤 No microphone found.';

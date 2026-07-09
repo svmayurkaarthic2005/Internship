@@ -133,7 +133,8 @@
 .chat-main-container-new {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    flex: 1;          /* fill remaining height after the 64px header */
+    overflow: hidden; /* prevent double-scrollbar from 100vh stacking */
     background: var(--background);
 }
 
@@ -210,6 +211,12 @@
     gap: var(--spacing-sm);
     max-width: 600px;
     width: fit-content;
+}
+
+/* When the message contains a table, allow the bubble to expand */
+.message-content-wrapper:has(table) {
+    max-width: min(900px, 80vw);
+    width: auto;
 }
 
 .message-user .message-content-wrapper {
@@ -295,6 +302,13 @@
 
 .message-content-wrapper:hover .btn-copy {
     opacity: 1;
+}
+
+/* Always show copy button on touch devices where hover doesn't exist */
+@media (hover: none) {
+    .btn-copy {
+        opacity: 1;
+    }
 }
 
 .btn-copy:hover {
@@ -651,4 +665,111 @@
 #recording-timer {
     font-family: 'Courier New', monospace;
     letter-spacing: 1px;
+}
+
+/* ========== HTML TABLE STYLES ========== */
+
+/* Intro text above a table — uses div to avoid browser auto-closing p before table */
+.message-content .table-intro {
+    margin-bottom: var(--spacing-sm);
+    font-size: var(--font-size-base);
+    color: var(--text-primary);
+}
+
+.message-content table.data-table {
+    display: block;           /* enables overflow-x scroll on the table itself */
+    overflow-x: auto;         /* scroll wide tables horizontally */
+    width: 100%;
+    border-collapse: collapse;
+    margin: var(--spacing-md) 0 0 0;
+    background: var(--surface);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+}
+
+.message-content table.data-table thead {
+    background: var(--primary);
+    color: white;
+    display: table-header-group;
+}
+
+.message-content table.data-table tbody {
+    display: table-row-group;
+}
+
+.message-content table.data-table thead th {
+    padding: var(--spacing-sm) var(--spacing-md);
+    text-align: left;
+    font-weight: var(--font-weight-semibold);
+    font-size: var(--font-size-sm);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border-bottom: 2px solid var(--primary-dark);
+    white-space: nowrap;
+}
+
+.message-content table.data-table tbody tr {
+    border-bottom: 1px solid var(--border);
+    transition: background var(--transition-base);
+}
+
+.message-content table.data-table tbody tr:hover {
+    background: var(--primary-light);
+}
+
+.message-content table.data-table tbody tr:last-child {
+    border-bottom: none;
+}
+
+.message-content table.data-table tbody td {
+    padding: var(--spacing-sm) var(--spacing-md);
+    font-size: var(--font-size-sm);
+    color: var(--text-primary);
+    vertical-align: top;
+    white-space: nowrap;
+}
+
+.message-content table.data-table tbody td:first-child {
+    font-weight: var(--font-weight-semibold);
+    color: var(--primary);
+}
+
+/* Responsive tables for mobile */
+@media (max-width: 768px) {
+    .message-content table.data-table thead th,
+    .message-content table.data-table tbody td {
+        padding: var(--spacing-xs) var(--spacing-sm);
+        font-size: var(--font-size-xs);
+    }
+}
+
+/* Generic fallback — scoped to non-data-table to avoid conflicts */
+.message-content table:not(.data-table) {
+    width: 100%;
+    border-collapse: collapse;
+    margin: var(--spacing-md) 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+}
+
+.message-content table:not(.data-table) th {
+    background: var(--surface);
+    padding: var(--spacing-md);
+    text-align: left;
+    font-weight: var(--font-weight-semibold);
+    border-bottom: 2px solid var(--border);
+}
+
+.message-content table:not(.data-table) td {
+    padding: var(--spacing-md);
+    border-bottom: 1px solid var(--border);
+}
+
+.message-content table:not(.data-table) tr:last-child td {
+    border-bottom: none;
+}
+
+.message-content table:not(.data-table) tr:hover {
+    background: var(--surface);
 }

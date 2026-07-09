@@ -33,6 +33,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., max_length=1000, description="User message")
     session_id: str = Field(..., description="Chat session UUID")
     language: str = Field(default="auto", description="Language (auto, en, ta, tanglish)")
+    chat_history: Optional[list] = Field(default=None, description="Previous chat messages from sessionStorage")
 
 
 class ChatResponse(BaseModel):
@@ -111,7 +112,8 @@ async def send_chat_message(
             message=request.message,
             session_id=request.session_id,
             officer=current_officer,
-            db=db
+            db=db,
+            chat_history=request.chat_history
         )
         
         # Schedule background tasks
@@ -175,7 +177,8 @@ async def stream_chat_message(
                 message=request.message,
                 session_id=request.session_id,
                 officer=current_officer,
-                db=db
+                db=db,
+                chat_history=request.chat_history
             ),
             media_type="text/event-stream"
         )

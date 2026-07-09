@@ -26,7 +26,10 @@ from backend.services.auth_service import get_password_hash
 async def seed_database():
     """Main seed function"""
     print("[SEED] Starting database seeding...")
-    
+
+    # All dates are relative to today so data always looks realistic
+    today = date.today()
+
     # Import engine from database.py to use Windows-compatible configuration
     from backend.database import engine
     
@@ -177,17 +180,17 @@ async def seed_database():
         
         # Survey ownership
         ownership_1 = SurveyOwnership(survey_number_id=survey_145.id, owner_id=owner_1.id, 
-                                     ownership_share="100%", ownership_type="sole", effective_from=date(2020, 1, 15))
+                                     ownership_share=100.00, ownership_type="sole", effective_from=date(2020, 1, 15))
         ownership_2 = SurveyOwnership(survey_number_id=survey_146.id, owner_id=owner_2.id,
-                                     ownership_share="100%", ownership_type="sole", effective_from=date(2019, 5, 20))
+                                     ownership_share=100.00, ownership_type="sole", effective_from=date(2019, 5, 20))
         ownership_3 = SurveyOwnership(survey_number_id=survey_147.id, sub_division_id=sub_147_1.id, owner_id=owner_3.id,
-                                     ownership_share="50%", is_joint_owner=True, ownership_type="joint", effective_from=date(2021, 3, 10))
+                                     ownership_share=50.00, is_joint_owner=True, ownership_type="joint", effective_from=date(2021, 3, 10))
         ownership_4 = SurveyOwnership(survey_number_id=survey_147.id, sub_division_id=sub_147_1.id, owner_id=owner_4.id,
-                                     ownership_share="50%", is_joint_owner=True, ownership_type="joint", effective_from=date(2021, 3, 10))
+                                     ownership_share=50.00, is_joint_owner=True, ownership_type="joint", effective_from=date(2021, 3, 10))
         ownership_5 = SurveyOwnership(survey_number_id=survey_147.id, sub_division_id=sub_147_2.id, owner_id=owner_5.id,
-                                     ownership_share="100%", ownership_type="sole", effective_from=date(2021, 3, 10))
+                                     ownership_share=100.00, ownership_type="sole", effective_from=date(2021, 3, 10))
         ownership_6 = SurveyOwnership(survey_number_id=survey_200.id, sub_division_id=sub_200_1.id, owner_id=owner_6.id,
-                                     ownership_share="100%", ownership_type="sole", effective_from=date(2022, 7, 1))
+                                     ownership_share=100.00, ownership_type="sole", effective_from=date(2022, 7, 1))
         
         db.add_all([ownership_1, ownership_2, ownership_3, ownership_4, ownership_5, ownership_6])
         await db.flush()
@@ -268,7 +271,7 @@ async def seed_database():
             db.add(applicant)
         await db.flush()
         
-        # Application 1: ISD, pending, field visit scheduled
+        # Application 1: ISD, pending, field visit scheduled (5 days ago, visit in 3 days)
         app_1 = Application(
             application_number="APP-2024-000001",
             application_type="ISD",
@@ -276,13 +279,13 @@ async def seed_database():
             survey_number_id=survey_145.id,
             assigned_officer_id=officer_1.id,
             submission_channel="CSC",
-            submission_date=date(2025, 6, 25),
+            submission_date=today - timedelta(days=5),
             sale_deed_number="SD-2025-1001",
             sale_deed_registered=True,
             declared_reason="sale",
             current_stage="SIS",
             current_status="pending",
-            field_visit_date=date(2025, 7, 10),
+            field_visit_date=today + timedelta(days=3),
             field_visit_scheduled=True,
             is_overdue=False,
             priority_flag=False,
@@ -292,7 +295,7 @@ async def seed_database():
         db.add(app_1)
         await db.flush()
         
-        # Application 2: NISD, forwarded to SD
+        # Application 2: NISD, forwarded to SD (12 days ago)
         app_2 = Application(
             application_number="APP-2024-000002",
             application_type="NISD",
@@ -300,7 +303,7 @@ async def seed_database():
             survey_number_id=survey_146.id,
             assigned_officer_id=officer_1.id,
             submission_channel="citizen",
-            submission_date=date(2025, 6, 15),
+            submission_date=today - timedelta(days=12),
             sale_deed_number="SD-2025-1002",
             sale_deed_registered=True,
             declared_reason="inheritance",
@@ -315,7 +318,7 @@ async def seed_database():
         db.add(app_2)
         await db.flush()
         
-        # Application 3: ISD, at DIS, overdue
+        # Application 3: ISD, at DIS, overdue (25 days ago)
         app_3 = Application(
             application_number="APP-2024-000003",
             application_type="ISD",
@@ -323,7 +326,7 @@ async def seed_database():
             survey_number_id=survey_147.id,
             assigned_officer_id=officer_1.id,
             submission_channel="sub_registrar",
-            submission_date=date(2025, 5, 15),
+            submission_date=today - timedelta(days=25),
             sale_deed_number="SD-2025-1003",
             sale_deed_registered=True,
             declared_reason="partition",
@@ -338,7 +341,7 @@ async def seed_database():
         db.add(app_3)
         await db.flush()
         
-        # Application 4: MERGE, completed
+        # Application 4: MERGE, completed (45 days ago)
         app_4 = Application(
             application_number="APP-2024-000004",
             application_type="MERGE",
@@ -346,7 +349,7 @@ async def seed_database():
             survey_number_id=survey_145.id,
             assigned_officer_id=officer_1.id,
             submission_channel="CSC",
-            submission_date=date(2025, 4, 10),
+            submission_date=today - timedelta(days=45),
             sale_deed_number="SD-2025-1004",
             sale_deed_registered=True,
             declared_reason="sale",
@@ -361,7 +364,7 @@ async def seed_database():
         db.add(app_4)
         await db.flush()
         
-        # Application 5: ISD, unscheduled field visit
+        # Application 5: ISD, unscheduled field visit (8 days ago)
         app_5 = Application(
             application_number="APP-2024-000005",
             application_type="ISD",
@@ -369,7 +372,7 @@ async def seed_database():
             survey_number_id=survey_200.id,
             assigned_officer_id=officer_1.id,
             submission_channel="citizen",
-            submission_date=date(2025, 6, 30),
+            submission_date=today - timedelta(days=8),
             declared_reason="sale",
             current_stage="SIS",
             current_status="pending",
@@ -382,7 +385,7 @@ async def seed_database():
         db.add(app_5)
         await db.flush()
         
-        # Application 6: NISD, rejected by SD
+        # Application 6: NISD, rejected by SD (18 days ago)
         app_6 = Application(
             application_number="APP-2024-000006",
             application_type="NISD",
@@ -390,7 +393,7 @@ async def seed_database():
             survey_number_id=survey_201.id,
             assigned_officer_id=officer_1.id,
             submission_channel="CSC",
-            submission_date=date(2025, 5, 20),
+            submission_date=today - timedelta(days=18),
             declared_reason="gift_deed",
             current_stage="REJECTED",
             current_status="rejected",
@@ -411,7 +414,7 @@ async def seed_database():
             survey_number_id=survey_300.id,
             assigned_officer_id=officer_2.id,
             submission_channel="citizen",
-            submission_date=date(2025, 6, 20),
+            submission_date=today - timedelta(days=6),
             declared_reason="sale",
             current_stage="SIS",
             current_status="pending",
@@ -421,7 +424,7 @@ async def seed_database():
             rejection_count=0
         )
         db.add(app_7)
-        
+
         app_8 = Application(
             application_number="APP-2024-000008",
             application_type="ISD",
@@ -429,7 +432,7 @@ async def seed_database():
             survey_number_id=survey_301.id,
             assigned_officer_id=officer_2.id,
             submission_channel="CSC",
-            submission_date=date(2025, 6, 18),
+            submission_date=today - timedelta(days=10),
             declared_reason="partition",
             current_stage="SD",
             current_status="pending",
@@ -439,7 +442,7 @@ async def seed_database():
             rejection_count=0
         )
         db.add(app_8)
-        
+
         app_9 = Application(
             application_number="APP-2024-000009",
             application_type="NISD",
@@ -447,7 +450,7 @@ async def seed_database():
             survey_number_id=survey_500.id,
             assigned_officer_id=officer_3.id,
             submission_channel="sub_registrar",
-            submission_date=date(2025, 4, 15),
+            submission_date=today - timedelta(days=30),
             declared_reason="inheritance",
             current_stage="COMPLETED",
             current_status="approved",
@@ -457,7 +460,7 @@ async def seed_database():
             rejection_count=0
         )
         db.add(app_9)
-        
+
         app_10 = Application(
             application_number="APP-2024-000010",
             application_type="ISD",
@@ -465,7 +468,7 @@ async def seed_database():
             survey_number_id=survey_501.id,
             assigned_officer_id=officer_3.id,
             submission_channel="CSC",
-            submission_date=date(2025, 6, 10),
+            submission_date=today - timedelta(days=20),
             declared_reason="sale",
             current_stage="TAHSILDAR",
             current_status="pending",
@@ -475,8 +478,8 @@ async def seed_database():
             rejection_count=0
         )
         db.add(app_10)
-        
-        # Add more applications (11-15) with various stages
+
+        # Applications 11-15: various stages, submitted 3-14 days ago
         for i in range(10, 15):
             app = Application(
                 application_number=f"APP-2024-{i+1:06d}",
@@ -485,7 +488,7 @@ async def seed_database():
                 survey_number_id=[survey_145, survey_146, survey_147, survey_200, survey_201][i % 5].id,
                 assigned_officer_id=officer_1.id,
                 submission_channel=["CSC", "citizen", "sub_registrar"][i % 3],
-                submission_date=date(2025, 6, 1) + timedelta(days=i),
+                submission_date=today - timedelta(days=3 + i),
                 declared_reason=["sale", "inheritance", "partition", "gift_deed"][i % 4],
                 current_stage=["SIS", "SD", "DIS"][i % 3],
                 current_status=["pending", "in_progress"][i % 2],
@@ -509,9 +512,9 @@ async def seed_database():
             action="APPLICATION_SUBMITTED",
             performed_by_officer_id=None,
             remarks="Application submitted via CSC",
-            performed_at=datetime(2025, 6, 25, 10, 30)
+            performed_at=datetime.combine(today - timedelta(days=5), datetime.min.time().replace(hour=10, minute=30))
         )
-        
+
         wf_2 = WorkflowHistory(
             application_id=app_2.id,
             from_stage=None,
@@ -519,9 +522,9 @@ async def seed_database():
             action="APPLICATION_SUBMITTED",
             performed_by_officer_id=None,
             remarks="Application submitted by citizen",
-            performed_at=datetime(2025, 6, 15, 9, 0)
+            performed_at=datetime.combine(today - timedelta(days=12), datetime.min.time().replace(hour=9, minute=0))
         )
-        
+
         wf_3 = WorkflowHistory(
             application_id=app_2.id,
             from_stage="SIS",
@@ -529,9 +532,9 @@ async def seed_database():
             action="FORWARDED_TO_SD",
             performed_by_officer_id=officer_1.id,
             remarks="Field verification completed, forwarding to SD",
-            performed_at=datetime(2025, 6, 28, 14, 30)
+            performed_at=datetime.combine(today - timedelta(days=8), datetime.min.time().replace(hour=14, minute=30))
         )
-        
+
         wf_4 = WorkflowHistory(
             application_id=app_6.id,
             from_stage="SD",
@@ -540,7 +543,7 @@ async def seed_database():
             performed_by_officer_id=None,
             remarks="Rejected by SD",
             rejection_reason="Boundary mismatch detected in field verification",
-            performed_at=datetime(2025, 6, 22, 11, 15)
+            performed_at=datetime.combine(today - timedelta(days=10), datetime.min.time().replace(hour=11, minute=15))
         )
         
         db.add_all([wf_1, wf_2, wf_3, wf_4])
@@ -553,15 +556,15 @@ async def seed_database():
         fv_1 = FieldVisit(
             application_id=app_1.id,
             officer_id=officer_1.id,
-            scheduled_date=date(2025, 7, 10),
+            scheduled_date=today + timedelta(days=3),
             status="scheduled",
             visit_notes=None
         )
-        
+
         fv_2 = FieldVisit(
             application_id=app_3.id,
             officer_id=officer_1.id,
-            scheduled_date=date(2025, 6, 20),
+            scheduled_date=today - timedelta(days=5),
             status="overdue",
             visit_notes="Field visit not completed on scheduled date"
         )
@@ -585,16 +588,16 @@ async def seed_database():
             document_name="sale_deed_145.pdf",
             is_uploaded=True,
             is_verified=True,
-            uploaded_at=datetime(2025, 6, 25, 10, 35)
+            uploaded_at=datetime.combine(today - timedelta(days=5), datetime.min.time().replace(hour=10, minute=35))
         )
-        
+
         doc_2 = ApplicationDocument(
             application_id=app_1.id,
             document_type="Encumbrance Certificate",
             document_name="ec_145.pdf",
             is_uploaded=True,
             is_verified=False,
-            uploaded_at=datetime(2025, 6, 25, 10, 37)
+            uploaded_at=datetime.combine(today - timedelta(days=5), datetime.min.time().replace(hour=10, minute=37))
         )
         
         doc_3 = ApplicationDocument(

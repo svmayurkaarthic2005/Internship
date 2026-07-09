@@ -12,7 +12,7 @@ from uuid import UUID
 class LoginRequest(BaseModel):
     """Login request schema"""
     email: EmailStr
-    password: str
+    password: str = Field(min_length=6)
 
 
 class TokenResponse(BaseModel):
@@ -80,7 +80,7 @@ class OfficerBase(BaseModel):
 
 
 class OfficerCreate(OfficerBase):
-    password: str
+    password: str = Field(min_length=6)
 
 
 class OfficerResponse(OfficerBase):
@@ -144,7 +144,7 @@ class ApplicationListResponse(BaseModel):
 
 class SurveyNumberBase(BaseModel):
     survey_no: str
-    total_area_sqm: float
+    total_area_sqm: float = Field(gt=0)
     land_type: Optional[str] = None
     patta_number: Optional[str] = None
 
@@ -162,7 +162,7 @@ class SurveyNumberResponse(SurveyNumberBase):
 # ========== CHAT SCHEMAS ==========
 
 class ChatMessageRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1)
     session_token: Optional[str] = None
 
 

@@ -11,6 +11,7 @@ from backend.services.rag import (
     detect_language,
     get_rag_context,
     build_prompt,
+    build_html_response,
     call_llama,
     call_llama_stream,
     parse_intent
@@ -24,7 +25,10 @@ from backend.services.postgres import (
     get_survey_owners,
     get_unscheduled_visits,
     get_next_subdivision_number,
-    get_ward_surveys
+    get_ward_surveys,
+    get_all_surveys_in_jurisdiction,
+    get_merge_application_detail,
+    get_officer_applications
 )
 from backend.models import ChatSession, ChatMessage
 from backend.utils.logger import get_logger
@@ -33,11 +37,50 @@ from sqlalchemy import select
 logger = get_logger(__name__)
 
 
+def _extract_app_number_from_context(message: str, chat_history: list = None) -> str:
+    """
+    Extract application number from current message or recent chat history.
+    Handles references like "this application", "that application", etc.
+    
+    Returns:
+        Application number in uppercase, or None if not found
+    """
+    import re
+    
+    # Pattern 1: Standard format (ISD|NISD|MERGE)/XX/YYYY/NNN
+    app_match = re.search(r'(ISD|NISD|MERGE)/\w+/\d+/\d+', message, re.IGNORECASE)
+    if app_match:
+        return app_match.group(0).upper()
+    
+    # Pattern 2: APP-YYYY-NNNNNN format
+    app_match = re.search(r'APP-\d{4}-\d{6}', message, re.IGNORECASE)
+    if app_match:
+        return app_match.group(0).upper()
+    
+    # Pattern 3: Check if user is referring to a previous application
+    reference_keywords = ["this", "that", "the", "same", "இந்த", "அந்த"]
+    if any(keyword in message.lower() for keyword in reference_keywords):
+        # Search chat history (last 5 messages) for application numbers
+        if chat_history:
+            for msg in reversed(chat_history[-5:]):  # Check last 5 messages
+                content = msg.get("content", "")
+                # Try both patterns in history
+                app_match = re.search(r'(ISD|NISD|MERGE)/\w+/\d+/\d+', content, re.IGNORECASE)
+                if not app_match:
+                    app_match = re.search(r'APP-\d{4}-\d{6}', content, re.IGNORECASE)
+                if app_match:
+                    logger.info(f"Found application reference '{app_match.group(0)}' from chat history")
+                    return app_match.group(0).upper()
+    
+    return None
+
+
 async def process_chat(
     message: str,
     session_id: str,
     officer: OfficerContext,
-    db: AsyncSession
+    db: AsyncSession,
+    chat_history: list = None
 ) -> Dict[str, Any]:
     """
     Main RAG orchestration function for processing chat messages
@@ -47,6 +90,7 @@ async def process_chat(
         session_id: Chat session UUID
         officer: Officer context with jurisdiction info
         db: Database session
+        chat_history: Optional chat history from client (sessionStorage)
         
     Returns:
         Dictionary with response, language, and metadata
@@ -54,6 +98,16 @@ async def process_chat(
     start_time = time.time()
     
     try:
+        # Step 0: Use provided chat history from client (no DB retrieval)
+        if not chat_history:
+            chat_history = []
+        logger.info(f"=== CHAT CONTEXT DEBUG ===")
+        logger.info(f"Received {len(chat_history)} previous messages from client")
+        logger.info(f"Current message: '{message}'")
+        if chat_history:
+            for i, msg in enumerate(chat_history[-3:]):  # Show last 3
+                logger.info(f"  History[{i}]: {msg.get('role')} said: {msg.get('content', '')[:50]}...")
+        
         # Step 1: Detect language
         language = detect_language(message)
         logger.info(f"Detected language: {language}")
@@ -68,7 +122,19 @@ async def process_chat(
         if intent == "pending_applications":
             structured_data = await get_pending_applications(db, officer)
             structured_data["query_type"] = "Pending Applications"
-            
+
+        elif intent == "isd_applications":
+            structured_data = await get_officer_applications(db, officer, application_type="ISD")
+            structured_data["query_type"] = "ISD Applications"
+
+        elif intent == "nisd_applications":
+            structured_data = await get_officer_applications(db, officer, application_type="NISD")
+            structured_data["query_type"] = "NISD Applications"
+
+        elif intent == "merge_applications":
+            structured_data = await get_officer_applications(db, officer, application_type="MERGE")
+            structured_data["query_type"] = "MERGE Applications"
+
         elif intent == "overdue_applications":
             structured_data = await get_overdue_applications(db, officer)
             structured_data["query_type"] = "Overdue Applications"
@@ -82,13 +148,18 @@ async def process_chat(
             structured_data["query_type"] = "Unscheduled Field Visits"
             
         elif intent == "application_status":
-            # Extract application number from message
+            # Extract application number from current message or chat history
             import re
-            app_match = re.search(r'(ISD|NISD|MERGE)/\w+/\d+/\d+', message, re.IGNORECASE)
-            if app_match:
-                app_number = app_match.group(0).upper()
-                structured_data = await get_application_detail(db, app_number)
+            app_number = _extract_app_number_from_context(message, chat_history)
+            
+            if app_number:
+                structured_data = await get_application_detail(db, app_number, officer)
                 structured_data["query_type"] = "Application Status"
+        
+        elif intent == "all_surveys_in_jurisdiction":
+            # Get all surveys in officer's jurisdiction
+            structured_data = await get_all_surveys_in_jurisdiction(db, officer)
+            structured_data["query_type"] = "All Surveys in Your Jurisdiction"
         
         elif intent == "survey_detail":
             # Extract survey number from message
@@ -96,7 +167,7 @@ async def process_chat(
             survey_match = re.search(r'\b\d{1,4}(?:/\d{1,2}[A-Z]?)?\b', message)
             if survey_match:
                 survey_no = survey_match.group(0)
-                structured_data = await get_survey_detail(db, survey_no)
+                structured_data = await get_survey_detail(db, survey_no, officer)
                 structured_data["query_type"] = "Survey Number Details"
         
         elif intent == "survey_owners":
@@ -105,7 +176,7 @@ async def process_chat(
             survey_match = re.search(r'\b\d{1,4}(?:/\d{1,2}[A-Z]?)?\b', message)
             if survey_match:
                 survey_no = survey_match.group(0)
-                structured_data = await get_survey_owners(db, survey_no)
+                structured_data = await get_survey_owners(db, survey_no, officer)
                 structured_data["query_type"] = "Survey Ownership"
         
         elif intent == "next_subdivision":
@@ -114,7 +185,7 @@ async def process_chat(
             survey_match = re.search(r'\b\d{1,4}\b', message)
             if survey_match:
                 survey_no = survey_match.group(0)
-                structured_data = await get_next_subdivision_number(db, survey_no)
+                structured_data = await get_next_subdivision_number(db, survey_no, officer)
                 structured_data["query_type"] = "Next Sub-division Number"
         
         elif intent == "ward_surveys" or intent == "block_surveys":
@@ -126,33 +197,48 @@ async def process_chat(
             if ward_match:
                 ward_id = ward_match.group(1)
                 block_id = block_match.group(1) if block_match else None
-                structured_data = await get_ward_surveys(db, ward_id, block_id)
+                structured_data = await get_ward_surveys(db, ward_id, block_id, officer)
                 structured_data["query_type"] = "Ward Survey Numbers and Sub-divisions"
         
-        # Step 4: Get RAG context from ChromaDB
-        rag_context = get_rag_context(message, language, n_results=5)
+        elif intent == "merge_info":
+            # Extract application number from current message or chat history
+            app_number = _extract_app_number_from_context(message, chat_history)
+            
+            if app_number:
+                structured_data = await get_merge_application_detail(db, app_number, officer)
+            else:
+                # Get all active merge applications
+                structured_data = await get_merge_application_detail(db, None, officer)
+            structured_data["query_type"] = "Merge Application Details"
+        
+        # Step 4: Get RAG context from ChromaDB — skip if DB data was actually found
+        # (avoids FAQ docs contaminating DB answers)
+        # Only skip RAG if we have meaningful structured data (found=True and count>0)
+        has_db_results = (
+            structured_data 
+            and structured_data.get("found", True)  # default to True if "found" key missing
+            and structured_data.get("count", 0) > 0
+        )
+        rag_context = get_rag_context(message, language, n_results=5) if not has_db_results else ""
         context_used = len(rag_context) > 0
-        
-        # Step 5: Build complete prompt
-        full_prompt = build_prompt(message, rag_context, structured_data, language)
-        
-        # Step 6: Call LLM
-        response_text = await call_llama(full_prompt)
-        
+
+        # Step 5: Try to build HTML directly from structured data (no LLM needed)
+        html_response = build_html_response(structured_data, language)
+
+        if html_response:
+            # We have a clean HTML response — skip the LLM entirely
+            response_text = html_response
+            logger.info("Responded with direct HTML (LLM bypassed)")
+        else:
+            # Step 6: Fall back to LLM for general / RAG queries
+            full_prompt = build_prompt(message, rag_context, structured_data, language, chat_history)
+            response_text = await call_llama(full_prompt)
+
         # Step 7: Calculate response time
         response_time_ms = int((time.time() - start_time) * 1000)
         
-        # Step 8: Save chat messages to database
-        await save_chat_messages(
-            db=db,
-            session_id=session_id,
-            user_message=message,
-            assistant_message=response_text,
-            language=language,
-            response_time_ms=response_time_ms
-        )
-        
-        logger.info(f"Chat processed successfully in {response_time_ms}ms")
+        # Step 8: No longer saving to database - chat history managed by client
+        logger.info(f"Chat processed successfully in {response_time_ms}ms (history in sessionStorage)")
         
         return {
             "response": response_text,
@@ -188,7 +274,8 @@ async def process_chat_stream(
     message: str,
     session_id: str,
     officer: OfficerContext,
-    db: AsyncSession
+    db: AsyncSession,
+    chat_history: list = None
 ):
     """
     Process chat message and stream the response back.
@@ -197,6 +284,16 @@ async def process_chat_stream(
     start_time = time.time()
     
     try:
+        # Step 0: Use provided chat history from client (no DB retrieval)
+        if not chat_history:
+            chat_history = []
+        logger.info(f"=== CHAT STREAM CONTEXT DEBUG ===")
+        logger.info(f"Received {len(chat_history)} previous messages from client")
+        logger.info(f"Current message: '{message}'")
+        if chat_history:
+            for i, msg in enumerate(chat_history[-3:]):  # Show last 3
+                logger.info(f"  History[{i}]: {msg.get('role')} said: {msg.get('content', '')[:50]}...")
+        
         # Step 1: Detect language
         language = detect_language(message)
         logger.info(f"Detected language: {language}")
@@ -211,7 +308,19 @@ async def process_chat_stream(
         if intent == "pending_applications":
             structured_data = await get_pending_applications(db, officer)
             structured_data["query_type"] = "Pending Applications"
-            
+
+        elif intent == "isd_applications":
+            structured_data = await get_officer_applications(db, officer, application_type="ISD")
+            structured_data["query_type"] = "ISD Applications"
+
+        elif intent == "nisd_applications":
+            structured_data = await get_officer_applications(db, officer, application_type="NISD")
+            structured_data["query_type"] = "NISD Applications"
+
+        elif intent == "merge_applications":
+            structured_data = await get_officer_applications(db, officer, application_type="MERGE")
+            structured_data["query_type"] = "MERGE Applications"
+
         elif intent == "overdue_applications":
             structured_data = await get_overdue_applications(db, officer)
             structured_data["query_type"] = "Overdue Applications"
@@ -225,19 +334,24 @@ async def process_chat_stream(
             structured_data["query_type"] = "Unscheduled Field Visits"
             
         elif intent == "application_status":
-            import re
-            app_match = re.search(r'(ISD|NISD|MERGE)/\w+/\d+/\d+', message, re.IGNORECASE)
-            if app_match:
-                app_number = app_match.group(0).upper()
-                structured_data = await get_application_detail(db, app_number)
+            # Extract application number from current message or chat history
+            app_number = _extract_app_number_from_context(message, chat_history)
+            
+            if app_number:
+                structured_data = await get_application_detail(db, app_number, officer)
                 structured_data["query_type"] = "Application Status"
+        
+        elif intent == "all_surveys_in_jurisdiction":
+            # Get all surveys in officer's jurisdiction
+            structured_data = await get_all_surveys_in_jurisdiction(db, officer)
+            structured_data["query_type"] = "All Surveys in Your Jurisdiction"
         
         elif intent == "survey_detail":
             import re
             survey_match = re.search(r'\b\d{1,4}(?:/\d{1,2}[A-Z]?)?\b', message)
             if survey_match:
                 survey_no = survey_match.group(0)
-                structured_data = await get_survey_detail(db, survey_no)
+                structured_data = await get_survey_detail(db, survey_no, officer)
                 structured_data["query_type"] = "Survey Number Details"
         
         elif intent == "survey_owners":
@@ -245,7 +359,7 @@ async def process_chat_stream(
             survey_match = re.search(r'\b\d{1,4}(?:/\d{1,2}[A-Z]?)?\b', message)
             if survey_match:
                 survey_no = survey_match.group(0)
-                structured_data = await get_survey_owners(db, survey_no)
+                structured_data = await get_survey_owners(db, survey_no, officer)
                 structured_data["query_type"] = "Survey Ownership"
         
         elif intent == "next_subdivision":
@@ -253,7 +367,7 @@ async def process_chat_stream(
             survey_match = re.search(r'\b\d{1,4}\b', message)
             if survey_match:
                 survey_no = survey_match.group(0)
-                structured_data = await get_next_subdivision_number(db, survey_no)
+                structured_data = await get_next_subdivision_number(db, survey_no, officer)
                 structured_data["query_type"] = "Next Sub-division Number"
         
         elif intent == "ward_surveys" or intent == "block_surveys":
@@ -265,51 +379,63 @@ async def process_chat_stream(
             if ward_match:
                 ward_id = ward_match.group(1)
                 block_id = block_match.group(1) if block_match else None
-                structured_data = await get_ward_surveys(db, ward_id, block_id)
+                structured_data = await get_ward_surveys(db, ward_id, block_id, officer)
                 structured_data["query_type"] = "Ward Survey Numbers and Sub-divisions"
         
-        # Step 4: Get RAG context from ChromaDB
-        rag_context = get_rag_context(message, language, n_results=5)
+        elif intent == "merge_info":
+            # Extract application number from current message or chat history
+            app_number = _extract_app_number_from_context(message, chat_history)
+            
+            if app_number:
+                structured_data = await get_merge_application_detail(db, app_number, officer)
+            else:
+                # Get all active merge applications
+                structured_data = await get_merge_application_detail(db, None, officer)
+            structured_data["query_type"] = "Merge Application Details"
         
-        # Step 5: Build complete prompt
-        full_prompt = build_prompt(message, rag_context, structured_data, language)
-        
-        # Step 6: Stream LLM Response
-        full_response_text = ""
+        # Step 4: Get RAG context from ChromaDB — skip if DB data was actually found
+        # (avoids FAQ docs contaminating DB answers)
+        # Only skip RAG if we have meaningful structured data (found=True and count>0)
+        has_db_results = (
+            structured_data 
+            and structured_data.get("found", True)  # default to True if "found" key missing
+            and structured_data.get("count", 0) > 0
+        )
+        rag_context = get_rag_context(message, language, n_results=5) if not has_db_results else ""
+
+        # Step 5: Try to build HTML directly from structured data (no LLM needed)
+        html_response = build_html_response(structured_data, language)
+
         import json
-        
-        logger.info("Starting LLM stream...")
-        chunk_count = 0
-        
-        async for chunk in call_llama_stream(full_prompt):
-            chunk_count += 1
-            full_response_text += chunk
-            
-            # Format as Server-Sent Event
-            sse_data = f"data: {json.dumps({'content': chunk})}\n\n"
-            
-            # Encode to bytes for streaming
-            yield sse_data.encode('utf-8')
-            
-            if chunk_count % 10 == 0:
-                logger.debug(f"Streamed {chunk_count} chunks, total length: {len(full_response_text)}")
-        
-        logger.info(f"Stream complete: {chunk_count} chunks, {len(full_response_text)} chars")
+
+        if html_response:
+            # Send the whole HTML in one SSE chunk — no LLM latency
+            logger.info("Responding with direct HTML (LLM bypassed for stream)")
+            yield f"data: {json.dumps({'content': html_response})}\n\n".encode('utf-8')
+            full_response_text = html_response
+        else:
+            # Step 6: Build prompt and stream LLM response
+            full_prompt = build_prompt(message, rag_context, structured_data, language, chat_history)
+            full_response_text = ""
+
+            logger.info("Starting LLM stream...")
+            chunk_count = 0
+
+            async for chunk in call_llama_stream(full_prompt):
+                chunk_count += 1
+                full_response_text += chunk
+                yield f"data: {json.dumps({'content': chunk})}\n\n".encode('utf-8')
+
+                if chunk_count % 10 == 0:
+                    logger.debug(f"Streamed {chunk_count} chunks, total length: {len(full_response_text)}")
+
+            logger.info(f"Stream complete: {chunk_count} chunks, {len(full_response_text)} chars")
             
         # Step 7: Calculate response time
         response_time_ms = int((time.time() - start_time) * 1000)
         
-        # Step 8: Save chat messages to database
-        await save_chat_messages(
-            db=db,
-            session_id=session_id,
-            user_message=message,
-            assistant_message=full_response_text,
-            language=language,
-            response_time_ms=response_time_ms
-        )
-        
-        logger.info(f"Chat processed and streamed successfully in {response_time_ms}ms")
+        # Step 8: No longer saving to database - chat history managed by client
+        logger.info(f"Chat processed and streamed successfully in {response_time_ms}ms (history in sessionStorage)")
         
     except Exception as e:
         logger.error(f"Error in process_chat_stream: {e}", exc_info=True)

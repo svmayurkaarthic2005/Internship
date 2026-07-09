@@ -18,6 +18,21 @@ class SpeechAPI {
      */
     async transcribe(audioBlob, accessToken, language = null) {
         try {
+            // Validate inputs
+            if (!audioBlob || !(audioBlob instanceof Blob)) {
+                throw new Error('Invalid audio blob');
+            }
+            
+            if (!accessToken || typeof accessToken !== 'string') {
+                throw new Error('Invalid or missing access token');
+            }
+            
+            console.log('🎤 Speech API Request:');
+            console.log('  - Endpoint:', this.endpoint);
+            console.log('  - Audio size:', audioBlob.size, 'bytes');
+            console.log('  - Audio type:', audioBlob.type);
+            console.log('  - Token available:', !!accessToken);
+            
             // Create FormData
             const formData = new FormData();
             
@@ -41,13 +56,24 @@ class SpeechAPI {
                 body: formData
             });
             
+            console.log('📡 Speech API Response:', response.status, response.statusText);
+            
             if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
-                console.error('Speech API error:', errorData);
-                throw new Error(errorData.detail || `HTTP ${response.status}: ${response.statusText}`);
+                let errorDetail = `HTTP ${response.status}: ${response.statusText}`;
+                
+                try {
+                    const errorData = await response.json();
+                    console.error('Speech API error data:', errorData);
+                    errorDetail = errorData.detail || errorDetail;
+                } catch (parseError) {
+                    console.warn('Could not parse error response:', parseError);
+                }
+                
+                throw new Error(errorDetail);
             }
             
             const data = await response.json();
+            console.log('✓ Transcription successful:', data.text ? data.text.substring(0, 50) + '...' : '(empty)');
             
             return {
                 text: data.text || '',
@@ -56,7 +82,7 @@ class SpeechAPI {
             };
             
         } catch (error) {
-            console.error('Speech API error:', error);
+            console.error('❌ Speech API error:', error);
             throw error;
         }
     }

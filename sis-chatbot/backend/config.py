@@ -2,9 +2,23 @@
 Configuration management using pydantic-settings
 """
 import json
+from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings
 from pydantic import validator
+
+
+def _resolve_env_file() -> str:
+    """Find the environment file from the project root or its parent directory."""
+    candidates = [
+        Path.cwd() / ".env",
+        Path(__file__).resolve().parents[1] / ".env",
+        Path(__file__).resolve().parents[2] / ".env",
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return ".env"
 
 
 class Settings(BaseSettings):
@@ -38,7 +52,7 @@ class Settings(BaseSettings):
         return v
     
     class Config:
-        env_file = ".env"
+        env_file = _resolve_env_file()
         env_file_encoding = "utf-8"
         case_sensitive = True
 

@@ -34,10 +34,13 @@ async def lifespan(app: FastAPI):
     print(f"   CORS Origins: {settings.CORS_ORIGINS}")
     
     # Create tables in development
-    if settings.ENVIRONMENT == "development":
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-            print("   ✅ Database tables created/verified")
+    try:
+        if settings.ENVIRONMENT == "development":
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+                print("   ✅ Database tables created/verified")
+    except Exception as e:
+        print(f"   ⚠️  Database initialization warning: {e}")
     
     # Initialize ChromaDB
     try:

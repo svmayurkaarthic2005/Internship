@@ -28,6 +28,9 @@ async def get_current_officer(
     
     Returns OfficerContext with all necessary officer information.
     """
+    import logging
+    logger = logging.getLogger(__name__)
+    
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -42,23 +45,32 @@ async def get_current_officer(
         auth_header = request.headers.get("Authorization")
         if auth_header and auth_header.startswith("Bearer "):
             token = auth_header.split(" ")[1]
+            logger.info("Using token from Authorization header")
+        else:
+            logger.warning("No token found in cookie or Authorization header")
+    else:
+        logger.info("Using token from sis_access_token cookie")
             
     if not token:
+        logger.error("Authentication failed: No token provided")
         raise credentials_exception
     
     # Decode token
     payload = decode_token(token)
     if payload is None:
+        logger.error("Authentication failed: Invalid or expired token")
         raise credentials_exception
     
     # Extract officer_id from payload
     officer_id_str: str = payload.get("sub")
     if officer_id_str is None:
+        logger.error("Authentication failed: No 'sub' in token payload")
         raise credentials_exception
     
     try:
         officer_id = UUID(officer_id_str)
     except ValueError:
+        logger.error(f"Authentication failed: Invalid UUID format: {officer_id_str}")
         raise credentials_exception
     
     # Load officer from database
@@ -69,14 +81,18 @@ async def get_current_officer(
     officer = result.scalar_one_or_none()
     
     if officer is None:
+        logger.error(f"Authentication failed: Officer not found with ID: {officer_id}")
         raise credentials_exception
     
     # Check if officer is active
     if not officer.is_active:
+        logger.warning(f"Authentication failed: Officer account is inactive: {officer.employee_id}")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Officer account is inactive"
         )
+    
+    logger.info(f"Authentication successful for officer: {officer.employee_id}")
     
     # Resolve jurisdiction IDs
     jurisdiction_data = await get_officer_jurisdiction_ids(officer.id, db)
