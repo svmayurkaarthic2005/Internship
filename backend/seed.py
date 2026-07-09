@@ -179,8 +179,19 @@ async def seed_database():
         await db.flush()
         
         # Survey ownership
+<<<<<<< HEAD:sis-chatbot/backend/seed.py
         ownership_1 = SurveyOwnership(survey_number_id=survey_145.id, owner_id=owner_1.id, 
                                      ownership_share=100.00, ownership_type="sole", effective_from=date(2020, 1, 15))
+=======
+        ownership_1a = SurveyOwnership(survey_number_id=survey_145.id, sub_division_id=sub_145_1a.id, owner_id=owner_1.id, 
+                                      ownership_share="100%", ownership_type="sole", effective_from=date(2020, 1, 15))
+        ownership_1b = SurveyOwnership(survey_number_id=survey_145.id, sub_division_id=sub_145_1b.id, owner_id=owner_2.id, 
+                                      ownership_share="100%", ownership_type="sole", effective_from=date(2020, 1, 15))
+        ownership_1c_1 = SurveyOwnership(survey_number_id=survey_145.id, sub_division_id=sub_145_1c.id, owner_id=owner_3.id, 
+                                        ownership_share="50%", is_joint_owner=True, ownership_type="joint", effective_from=date(2020, 1, 15))
+        ownership_1c_2 = SurveyOwnership(survey_number_id=survey_145.id, sub_division_id=sub_145_1c.id, owner_id=owner_4.id, 
+                                        ownership_share="50%", is_joint_owner=True, ownership_type="joint", effective_from=date(2020, 1, 15))
+>>>>>>> c23fa463bdb953b5ae11620c3ffa862525f9f8b8:backend/seed.py
         ownership_2 = SurveyOwnership(survey_number_id=survey_146.id, owner_id=owner_2.id,
                                      ownership_share=100.00, ownership_type="sole", effective_from=date(2019, 5, 20))
         ownership_3 = SurveyOwnership(survey_number_id=survey_147.id, sub_division_id=sub_147_1.id, owner_id=owner_3.id,
@@ -192,7 +203,7 @@ async def seed_database():
         ownership_6 = SurveyOwnership(survey_number_id=survey_200.id, sub_division_id=sub_200_1.id, owner_id=owner_6.id,
                                      ownership_share=100.00, ownership_type="sole", effective_from=date(2022, 7, 1))
         
-        db.add_all([ownership_1, ownership_2, ownership_3, ownership_4, ownership_5, ownership_6])
+        db.add_all([ownership_1a, ownership_1b, ownership_1c_1, ownership_1c_2, ownership_2, ownership_3, ownership_4, ownership_5, ownership_6])
         await db.flush()
         
         print("[OK] Owners seeded")
@@ -289,7 +300,6 @@ async def seed_database():
             field_visit_scheduled=True,
             is_overdue=False,
             priority_flag=False,
-            rejection_count=0,
             notes="New sub-division requested for Survey 145"
         )
         db.add(app_1)
@@ -312,7 +322,6 @@ async def seed_database():
             field_visit_scheduled=False,
             is_overdue=False,
             priority_flag=False,
-            rejection_count=0,
             notes="Patta transfer without sub-division"
         )
         db.add(app_2)
@@ -335,7 +344,6 @@ async def seed_database():
             field_visit_scheduled=False,
             is_overdue=True,
             priority_flag=True,
-            rejection_count=0,
             notes="Pending at DIS for 20+ days"
         )
         db.add(app_3)
@@ -358,7 +366,6 @@ async def seed_database():
             field_visit_scheduled=False,
             is_overdue=False,
             priority_flag=False,
-            rejection_count=0,
             notes="Merge of 145/1A, 145/1B, 145/1C completed successfully"
         )
         db.add(app_4)
@@ -379,7 +386,6 @@ async def seed_database():
             field_visit_scheduled=False,
             is_overdue=False,
             priority_flag=False,
-            rejection_count=0,
             notes="Field visit not yet scheduled"
         )
         db.add(app_5)
@@ -400,7 +406,6 @@ async def seed_database():
             field_visit_scheduled=False,
             is_overdue=False,
             priority_flag=False,
-            rejection_count=1,
             notes="Rejected due to boundary mismatch"
         )
         db.add(app_6)
@@ -420,8 +425,7 @@ async def seed_database():
             current_status="pending",
             field_visit_scheduled=False,
             is_overdue=False,
-            priority_flag=False,
-            rejection_count=0
+            priority_flag=False
         )
         db.add(app_7)
 
@@ -438,8 +442,7 @@ async def seed_database():
             current_status="pending",
             field_visit_scheduled=False,
             is_overdue=False,
-            priority_flag=True,
-            rejection_count=0
+            priority_flag=True
         )
         db.add(app_8)
 
@@ -456,8 +459,7 @@ async def seed_database():
             current_status="approved",
             field_visit_scheduled=False,
             is_overdue=False,
-            priority_flag=False,
-            rejection_count=0
+            priority_flag=False
         )
         db.add(app_9)
 
@@ -474,18 +476,37 @@ async def seed_database():
             current_status="pending",
             field_visit_scheduled=False,
             is_overdue=False,
-            priority_flag=False,
-            rejection_count=0
+            priority_flag=False
         )
         db.add(app_10)
+<<<<<<< HEAD:sis-chatbot/backend/seed.py
 
         # Applications 11-15: various stages, submitted 3-14 days ago
+=======
+        
+        # Add more applications (11-15) with various stages
+        # Survey pool that has sub-divisions for merge eligibility:
+        #   survey_145 → 145/1A, 145/1B, 145/1C
+        #   survey_147 → 147/1, 147/2
+        #   survey_200 → 200/1, 200/2
+        survey_map = [survey_145, survey_146, survey_147, survey_200, survey_201]
+        
+        loop_apps = {}
+>>>>>>> c23fa463bdb953b5ae11620c3ffa862525f9f8b8:backend/seed.py
         for i in range(10, 15):
+            app_type = ["ISD", "NISD", "MERGE"][i % 3]
+            # MERGE application MUST reference a survey that has sub-divisions
+            # APP-2024-000015 is i=14 (MERGE) → fix survey to survey_145
+            if app_type == "MERGE":
+                linked_survey = survey_145
+            else:
+                linked_survey = survey_map[i % 5]
+            
             app = Application(
                 application_number=f"APP-2024-{i+1:06d}",
-                application_type=["ISD", "NISD", "MERGE"][i % 3],
+                application_type=app_type,
                 applicant_id=applicants[i].id,
-                survey_number_id=[survey_145, survey_146, survey_147, survey_200, survey_201][i % 5].id,
+                survey_number_id=linked_survey.id,
                 assigned_officer_id=officer_1.id,
                 submission_channel=["CSC", "citizen", "sub_registrar"][i % 3],
                 submission_date=today - timedelta(days=3 + i),
@@ -495,12 +516,29 @@ async def seed_database():
                 field_visit_scheduled=False,
                 is_overdue=False,
                 priority_flag=False,
-                rejection_count=0
+                notes=f"Merge of 145/1A and 145/1B sub-divisions" if app_type == "MERGE" else None
             )
             db.add(app)
+            loop_apps[i+1] = (app, app_type, linked_survey)
         
         await db.flush()
         print("[OK] Applications seeded")
+        
+        # ========== APPLICATION SUBDIVISIONS ==========
+        print("[SUBDIVISIONS] Seeding application sub-divisions...")
+        # app_4: MERGE of all 3 sub-divisions of survey 145 (completed)
+        asd_1 = ApplicationSubDivision(application_id=app_4.id, sub_division_id=sub_145_1a.id)
+        asd_2 = ApplicationSubDivision(application_id=app_4.id, sub_division_id=sub_145_1b.id)
+        asd_3 = ApplicationSubDivision(application_id=app_4.id, sub_division_id=sub_145_1c.id)
+        
+        # APP-2024-000015 (i=14, MERGE on survey_145) → links 145/1A and 145/1B
+        app_15, app_15_type, app_15_survey = loop_apps[15]
+        asd_4 = ApplicationSubDivision(application_id=app_15.id, sub_division_id=sub_145_1a.id)
+        asd_5 = ApplicationSubDivision(application_id=app_15.id, sub_division_id=sub_145_1b.id)
+        
+        db.add_all([asd_1, asd_2, asd_3, asd_4, asd_5])
+        await db.flush()
+        print("[OK] Application sub-divisions seeded")
         
         # ========== WORKFLOW HISTORY ==========
         print("[WORKFLOW] Seeding workflow history...")

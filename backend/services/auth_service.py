@@ -9,6 +9,11 @@ from jose import jwt, JWTError
 # Workaround for passlib + bcrypt >= 4.0.0 bug where passlib checks for a wraparound bug and crashes.
 # Newer bcrypt versions raise ValueError if password is > 72 bytes, whereas older ones silently truncated.
 import bcrypt
+if not hasattr(bcrypt, "__about__"):
+    class DummyAbout:
+        __version__ = "4.0.1"
+    bcrypt.__about__ = DummyAbout
+
 orig_hashpw = bcrypt.hashpw
 def patched_hashpw(password, salt):
     if isinstance(password, str):

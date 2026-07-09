@@ -5,7 +5,7 @@
 
 class SpeechAPI {
     constructor(baseURL = '') {
-        this.baseURL = baseURL || window.API_BASE_URL || 'http://localhost:8000';
+        this.baseURL = baseURL || window.API_BASE_URL || 'http://localhost:8001';
         this.endpoint = `${this.baseURL}/api/v1/speech/transcribe`;
     }
     
